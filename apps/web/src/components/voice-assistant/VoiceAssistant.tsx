@@ -125,7 +125,6 @@ interface VoiceAssistantProps {
 export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
   const queryClient = useQueryClient()
   const [conversationId, setConversationId] = React.useState<string | null>(null)
-  const [messages, setMessages] = React.useState<Message[]>([])
   const [isProcessing, setIsProcessing] = React.useState(false)
   const [isSpeaking, setIsSpeaking] = React.useState(false)
   const [inputText, setInputText] = React.useState("")
@@ -161,6 +160,7 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
     startListening,
     stopListening,
     resetTranscript,
+    clearError,
   } = useSpeechToText({
     continuous: false,
     interimResults: true
@@ -202,8 +202,7 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
     enabled: !!conversationId
   })
 
-  const messagesFromApi = messagesData?.messages || []
-  const allMessages = [...messagesFromApi, ...messages]
+  const messages = messagesData?.messages || []
 
   // Create new conversation
   const createConversation = useMutation({
@@ -229,21 +228,21 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
   // Send message
   const sendMessage = useMutation({
     mutationFn: async ({ text, conversationId: convId }: { text: string; conversationId: string }) => {
-      const res = await fetch("/api/voice-assistant/messages", {
+      const res = await fetch(`/api/voice-assistant/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, conversationId: convId })
+        body: JSON.stringify({ text })
       })
-      if (!res.ok) throw new Error("Failed to send message")
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}))
+        throw new Error(errorData.error || "Failed to send message")
+      }
       return res.json()
     },
     onSuccess: (data) => {
-      const response = data?.response || data?.message
-      if (response) {
-        setMessages(prev => [...prev, { role: "assistant", content: response, timestamp: new Date().toISOString() }])
-        if (inputMode === "voice" && selectedVoice) {
-          speak(response, { voice: selectedVoice })
-        }
+      const response = data?.response
+      if (response && inputMode === "voice" && selectedVoice) {
+        speak(response, { voice: selectedVoice })
       }
       queryClient.invalidateQueries({ queryKey: ["voice-messages", conversationId] })
       setIsProcessing(false)
@@ -255,19 +254,29 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
   })
 
   // Handle sending text message
-  const handleSendText = () => {
+  const handleSendText = async () => {
     if (!inputText.trim() || isProcessing) return
-    if (!conversationId) {
-      createConversation.mutate("Voice Assistant Chat")
-      setTimeout(() => {
-        if (conversationId) {
-          sendMessage.mutate({ text: inputText, conversationId })
-        }
-      }, 500)
-    } else {
-      sendMessage.mutate({ text: inputText, conversationId })
-    }
+    const text = inputText.trim()
     setInputText("")
+    setIsProcessing(true)
+
+    try {
+      let convId = conversationId
+      if (!convId) {
+        // Create conversation first and await it
+        const data = await createConversation.mutateAsync("Voice Assistant Chat")
+        const conv = data?.conversation || data
+        if (!conv?.id) throw new Error("Failed to create conversation")
+        convId = conv.id
+        setConversationId(convId)
+      }
+      // Now send message with the conversation ID
+      await sendMessage.mutateAsync({ text, conversationId: convId })
+    } catch (err) {
+      toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to send message", variant: "destructive" })
+    } finally {
+      setIsProcessing(false)
+    }
   }
 
   // Handle voice input using shared hook
@@ -283,6 +292,7 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
     }
 
     resetTranscript()
+    clearError()
     startListening()
   };  
 
@@ -291,17 +301,26 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
     if (transcript && !isListeningSynced && !isProcessing) {
       const text = transcript.trim()
       if (text) {
-        setInputText(text)
-        if (!conversationId) {
-          createConversation.mutate("Voice Assistant Chat")
-          setTimeout(() => {
-            if (conversationId) {
-              sendMessage.mutate({ text, conversationId })
+        const sendVoiceMessage = async () => {
+          setIsProcessing(true)
+          try {
+            let convId = conversationId
+            if (!convId) {
+              const data = await createConversation.mutateAsync("Voice Assistant Chat")
+              const conv = data?.conversation || data
+              if (!conv?.id) throw new Error("Failed to create conversation")
+              convId = conv.id
+              setConversationId(convId)
             }
-          }, 500)
-        } else {
-          sendMessage.mutate({ text, conversationId })
+            await sendMessage.mutateAsync({ text, conversationId: convId })
+          } catch (err) {
+            toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to send message", variant: "destructive" })
+          } finally {
+            setIsProcessing(false)
+          }
         }
+        setInputText(text)
+        sendVoiceMessage()
         resetTranscript()
       }
     }
@@ -531,7 +550,7 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
               {/* Conversation Area */}
               <div className="flex-1 flex flex-col min-h-0">
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                  {allMessages.length === 0 ? (
+                  {messages.length === 0 ? (
                     <EmptyState
                       icon={Brain}
                       title="Welcome to your AI Academic Mentor"
@@ -550,7 +569,7 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
                     />
                   ) : (
                     <>
-                      {allMessages.map((msg, index) => (
+                      {messages.map((msg, index) => (
                         <MessageBubble
                           key={`${msg.role}-${msg.timestamp}-${index}`}
                           message={msg}

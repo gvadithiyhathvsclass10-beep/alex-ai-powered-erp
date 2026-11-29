@@ -386,6 +386,11 @@ export function useSpeechToText({
     setTimeout(() => startListening(), 100)
   }, [startListening, stopListening])
 
+  // Clear error when starting to listen again
+  const clearError = useCallback(() => {
+    setError(null)
+  }, [])
+
   return {
     transcript,
     interimTranscript,
@@ -397,5 +402,6 @@ export function useSpeechToText({
     stopListening,
     resetTranscript,
     retryListening,
+    clearError,
   }
 }
