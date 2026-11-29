@@ -18,6 +18,7 @@ interface VoiceDockProps {
   transcript: string
   interimTranscript: string
   onStop: () => void
+  conversationMode: boolean
 }
 
 export function VoiceDock({
@@ -33,6 +34,7 @@ export function VoiceDock({
   transcript,
   interimTranscript,
   onStop,
+  conversationMode,
 }: VoiceDockProps) {
   const [textAreaHeight, setTextAreaHeight] = useState(44)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -56,18 +58,6 @@ export function VoiceDock({
   return (
     <TooltipProvider>
       <div className="flex flex-col gap-2 p-4 border-t border-border/50 bg-background/50 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-        {/* Live transcript display when listening */}
-        {(transcript || interimTranscript) && (
-          <div className="flex items-center gap-2 p-3 bg-secondary/50 rounded-xl border border-border/30 animate-in slide-in-from-bottom-2 duration-200">
-            <span className="flex-1 px-3 py-2 bg-background/50 rounded-lg text-sm text-foreground min-h-[2.5rem]">
-              {interimTranscript || transcript}
-            </span>
-            {interimTranscript && (
-              <span className="text-xs text-muted-foreground font-mono animate-pulse">●</span>
-            )}
-          </div>
-        )}
-
         {/* Stop speaking pill */}
         {isSpeaking && (
           <div className="flex justify-center">
@@ -112,6 +102,7 @@ export function VoiceDock({
                 <p>{isListening ? "Stop listening" : "Start voice input"}</p>
                 {!isVoiceSupported && <span className="text-xs">(Not supported in this browser)</span>}
                 {isListening && <span className="text-xs text-green-600">Speak now...</span>}
+                {conversationMode && <span className="text-xs text-muted-foreground">Continuous mode: ON</span>}
               </div>
             </TooltipContent>
           </Tooltip>

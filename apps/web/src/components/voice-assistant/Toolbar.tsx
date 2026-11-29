@@ -1,6 +1,6 @@
 "use client"
 
-import { Plus, History, SlidersHorizontal, Volume2, VolumeX, Mic, Square } from "lucide-react"
+import { Plus, History, SlidersHorizontal, Volume2, VolumeX, Mic, Square, X } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { useVoiceConversation } from "@/hooks/use-voice-conversation"
@@ -15,6 +15,9 @@ interface ToolbarProps {
   onSettingsClick: () => void
   speakReplies: boolean
   onSpeakRepliesToggle: (enabled: boolean) => void
+  conversationMode: boolean
+  onConversationModeToggle: (enabled: boolean) => void
+  onEndConversation: () => void
 }
 
 export function Toolbar({
@@ -27,6 +30,9 @@ export function Toolbar({
   onSettingsClick,
   speakReplies,
   onSpeakRepliesToggle,
+  conversationMode,
+  onConversationModeToggle,
+  onEndConversation,
 }: ToolbarProps) {
   const getStatusText = () => {
     switch (voiceState) {
@@ -92,8 +98,21 @@ export function Toolbar({
               voiceState === "error" && "bg-red-500",
               voiceState === "idle" && "bg-green-500"
             )} />
-            <span className={cn(getStatusColor())}>{getStatusText()}</span>
+            <span className={cn(getStatusColor())}>{voiceState === 'idle' && 'Ready' || voiceState === 'listening' ? 'Listening...' : voiceState === 'thinking' ? 'Thinking...' : voiceState === 'speaking' ? 'Speaking...' : 'Error'}</span>
           </div>
+
+          {/* Conversation mode indicator */}
+          {conversationMode && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-500/20 text-green-600">
+                  <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
+                  <span>Continuous</span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Continuous conversation mode</TooltipContent>
+            </Tooltip>
+          )}
 
           {/* Speak replies toggle */}
           <Tooltip>
@@ -113,6 +132,24 @@ export function Toolbar({
             <TooltipContent side="bottom">{speakReplies ? "Speak replies on" : "Speak replies off"}</TooltipContent>
           </Tooltip>
 
+          {/* Conversation mode toggle */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                onClick={() => onConversationModeToggle(!conversationMode)}
+                className={cn(
+                  "p-2 rounded-xl transition-colors",
+                  conversationMode ? "bg-green-500/10 text-green-600 border border-green-500/30" : "bg-muted hover:bg-muted/50"
+                )}
+                aria-label={conversationMode ? "Disable continuous mode" : "Enable continuous mode"}
+                aria-pressed={conversationMode}
+              >
+                <span className="h-4 w-4">🔄</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{conversationMode ? "Continuous mode on" : "Continuous mode off"}</TooltipContent>
+          </Tooltip>
+
           {/* Settings */}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -121,11 +158,27 @@ export function Toolbar({
                 className="p-2 rounded-xl bg-muted hover:bg-muted/50 transition-colors"
                 aria-label="Settings"
               >
-                <SlidersHorizontal className="h-4 w-4" />
+                <span className="h-4 w-4">⚙️</span>
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom">Settings</TooltipContent>
           </Tooltip>
+
+          {/* End conversation button (only when active) */}
+          {(isListening || isSpeaking) && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  onClick={() => onEndConversation()}
+                  className="p-2 rounded-xl bg-red-500/10 text-red-600 hover:bg-red-500/20 transition-colors"
+                  aria-label="End conversation"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">End conversation</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </header>
     </TooltipProvider>

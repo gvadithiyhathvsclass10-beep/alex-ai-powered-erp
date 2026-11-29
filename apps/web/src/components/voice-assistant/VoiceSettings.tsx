@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
-import { X, Volume2, Mic2, Globe, SlidersHorizontal } from "lucide-react"
+import { X, Volume2, Mic2, Globe, SlidersHorizontal, Play, CheckCircle2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
+import { useSpeechSynthesis } from "@/hooks/use-speech-synthesis"
+import { useVoiceConversation } from "@/hooks/use-voice-conversation"
 
 interface VoiceSettingsProps {
   isOpen: boolean
@@ -19,6 +21,10 @@ interface VoiceSettingsProps {
   setSpeakReplies: (enabled: boolean) => void
   handsFree: boolean
   setHandsFree: (enabled: boolean) => void
+  conversationMode: boolean
+  setConversationMode: (enabled: boolean) => void
+  silenceMs: number
+  setSilenceMs: (ms: number) => void
   recognitionLanguage: string
   setRecognitionLanguage: (lang: string) => void
   speechRate: number
@@ -39,6 +45,10 @@ export function VoiceSettings({
   setSpeakReplies,
   handsFree,
   setHandsFree,
+  conversationMode,
+  setConversationMode,
+  silenceMs,
+  setSilenceMs,
   recognitionLanguage,
   setRecognitionLanguage,
   speechRate,
@@ -49,6 +59,10 @@ export function VoiceSettings({
   setVoiceVolume,
 }: VoiceSettingsProps) {
   const [isMounted, setIsMounted] = useState(false)
+  const [isTestingVoice, setIsTestingVoice] = useState(false)
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+
+  const { speak, cancel, isSupported } = useSpeechSynthesis()
 
   useEffect(() => {
     if (isOpen) setIsMounted(true)
@@ -87,6 +101,43 @@ export function VoiceSettings({
     { code: "ro-RO", name: "Romanian" },
   ]
 
+  const silenceOptions = [
+    { value: 800, label: "Short (0.8s)" },
+    { value: 1200, label: "Normal (1.2s)" },
+    { value: 1500, label: "Default (1.5s)" },
+    { value: 2000, label: "Long (2.0s)" },
+    { value: 2500, label: "Extra Long (2.5s)" },
+  ]
+
+  const handleTestVoice = async () => {
+    if (!isSupported) {
+      setTestResult({ ok: false, message: "Speech synthesis not supported in this browser" })
+      return
+    }
+
+    setIsTestingVoice(true)
+    setTestResult(null)
+
+    try {
+      const result = await speak("Hello, I'm ALEX, your study mentor.", {
+        voice: voices.find(v => v.name === "Test") || undefined,
+        rate: 1,
+        pitch: 1,
+        volume: 1,
+      })
+
+      if (result.ok) {
+        setTestResult({ ok: true, message: "Test voice played successfully!" })
+      } else {
+        setTestResult({ ok: false, message: `Test failed: ${result.reason}` })
+      }
+    } catch (err) {
+      setTestResult({ ok: false, message: `Error: ${err instanceof Error ? err.message : 'Unknown error'}` })
+    } finally {
+      setIsTestingVoice(false)
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-end">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
@@ -99,6 +150,55 @@ export function VoiceSettings({
         </div>
 
         <div className="space-y-5">
+          {/* Conversation Mode Toggle */}
+          <div>
+            <Label className="flex items-center gap-2 text-sm font-medium">
+              <Play className="h-4 w-4 text-muted-foreground" />
+              Continuous Conversation Mode
+            </Label>
+            <p className="text-xs text-muted-foreground mt-1">
+              When enabled, tapping the mic once starts a continuous conversation that automatically listens, sends, replies by voice, and listens again until you tap End.
+            </p>
+            <Label className="flex items-center gap-3 cursor-pointer mt-2">
+              <Switch
+                checked={conversationMode}
+                onCheckedChange={setConversationMode}
+                aria-label="Continuous conversation mode"
+              />
+              <span className="text-sm">Enable continuous hands-free conversation</span>
+            </Label>
+          </div>
+
+          <Separator />
+
+          {/* Pause Before Replying */}
+          <div>
+            <Label className="flex items-center gap-2 text-sm font-medium">
+              <Play className="h-4 w-4 text-muted-foreground" />
+              Pause Before Replying
+            </Label>
+            <p className="text-xs text-muted-foreground mt-1">
+              How long to wait after you stop speaking before sending your message.
+            </p>
+            <Select
+              value={silenceMs.toString()}
+              onValueChange={(value) => setSilenceMs(parseInt(value))}
+            >
+              <SelectTrigger className="mt-2">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {silenceOptions.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value.toString()}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <Separator />
+
           {/* Voice Selection */}
           <div>
             <Label className="flex items-center gap-2 text-sm font-medium">
@@ -228,8 +328,42 @@ export function VoiceSettings({
                 onCheckedChange={setHandsFree}
                 aria-label="Hands-free mode"
               />
-              <span className="text-sm">Hands-free mode (auto-listen after reply)</span>
+              <span className="text-sm">Hands-free mode (legacy - use Conversation Mode instead)</span>
             </Label>
+          </div>
+
+          <Separator />
+
+          {/* Test Voice Button */}
+          <div>
+            <Button
+              variant="outline"
+              className="w-full"
+              onClick={handleTestVoice}
+              disabled={isTestingVoice || !isSupported}
+            >
+              {isTestingVoice ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 mr-2 animate-spin" />
+                  Testing...
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4 mr-2" />
+                  Test Voice
+                </>
+              )}
+            </Button>
+            {testResult && (
+              <p className={`text-xs mt-2 ${testResult.ok ? 'text-green-600' : 'text-red-600'}`}>
+                {testResult.message}
+              </p>
+            )}
+            {!isSupported && (
+              <p className="text-xs text-red-600 mt-2">
+                Speech synthesis not supported in this browser
+              </p>
+            )}
           </div>
 
           <Separator />
