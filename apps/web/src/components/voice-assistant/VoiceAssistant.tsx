@@ -354,7 +354,6 @@ export function VoiceAssistant({ onNavigate }: VoiceAssistantProps) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["voice-conversations"] })
       if (conversationId === conversationId) setConversationId(null)
-      setMessages([])
       toast({ title: "Conversation deleted" })
     },
     onError: (err) => toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to delete", variant: "destructive" })

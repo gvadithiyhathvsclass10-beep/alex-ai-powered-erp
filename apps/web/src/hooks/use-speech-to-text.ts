@@ -113,6 +113,8 @@ export interface UseSpeechToTextReturn {
   resetTranscript: () => void
   /** Retry after error */
   retryListening: () => void
+  /** Clear error state */
+  clearError: () => void
 }
 
 /**
