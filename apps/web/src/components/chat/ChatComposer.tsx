@@ -70,7 +70,6 @@ export function ChatComposer({
   const [showAttachmentMenu, setShowAttachmentMenu] = React.useState(false)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
-  const baseInputRef = React.useRef("")
 
   const handleFileSelect = async (files: FileList) => {
     const newAttachments: AttachedFile[] = []
@@ -149,7 +148,6 @@ export function ChatComposer({
     
     onSendMessage(content, attachments)
     setInput("")
-    baseInputRef.current = ""
     attachments.forEach((attachment) => {
       if (attachment.preview) URL.revokeObjectURL(attachment.preview)
     })
@@ -165,13 +163,8 @@ export function ChatComposer({
   }
 
   const handleVoiceTranscript = (transcript: string) => {
-    // Final transcript - already handled by VoiceInputButton via setInputValue
+    setInput(prev => prev + (prev ? " " : "") + transcript)
     onVoiceInput?.(transcript)
-  }
-
-  const handleVoiceInterim = (transcript: string) => {
-    // Interim transcript - already handled by VoiceInputButton via setInputValue
-    // Could add additional handling here if needed
   }
 
   return (
@@ -247,10 +240,7 @@ export function ChatComposer({
             <Textarea
               ref={textareaRef}
               value={input}
-              onChange={(e) => {
-                setInput(e.target.value)
-                baseInputRef.current = e.target.value
-              }}
+              onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={placeholderText || placeholder}
               disabled={disabled || isLoading}
@@ -267,13 +257,11 @@ export function ChatComposer({
           {/* Voice Input Button - using shared component */}
           <VoiceInputButton
             onTranscript={handleVoiceTranscript}
-            onInterim={handleVoiceInterim}
             inputValue={input}
             setInputValue={setInput}
             disabled={disabled}
             isLoading={isLoading}
-            showAudioLevel={false}
-            showPulse={true}
+            showAudioLevel={true}
           />
 
           {/* Send Button */}

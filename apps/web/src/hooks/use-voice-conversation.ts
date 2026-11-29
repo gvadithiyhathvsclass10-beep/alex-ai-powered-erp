@@ -3,14 +3,11 @@
 import { useState, useCallback, useEffect, useRef } from "react"
 import { useSpeechToText } from "./use-speech-to-text"
 import { useSpeechSynthesis } from "./use-speech-synthesis"
-import { createTurnMachine, TurnConfig, TurnState, TurnEvent } from "@/lib/voice/turn-taking"
 import type { Message, Conversation } from "@/components/voice-assistant/types"
 
 interface VoiceSettings {
   speakReplies: boolean
   handsFree: boolean
-  conversationMode: boolean
-  silenceMs: number
   selectedVoice: string | null
   recognitionLanguage: string
   speechRate: number
@@ -23,9 +20,7 @@ const SETTINGS_STORAGE_KEY = "alex-voice-settings"
 function getDefaultSettings(): VoiceSettings {
   return {
     speakReplies: true,
-    handsFree: true, // Default to true for continuous conversation
-    conversationMode: true, // New: continuous conversation mode
-    silenceMs: 1500, // Pause before replying
+    handsFree: false,
     selectedVoice: null,
     recognitionLanguage: "en-US",
     speechRate: 1,
@@ -69,17 +64,13 @@ export function useVoiceConversation() {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
 
-  // Turn-taking state machine
-  const turnMachineRef = useRef<ReturnType<typeof createTurnMachine> | null>(null)
-  const turnStateRef = useRef<TurnState>({ status: 'IDLE' })
-
   // Refs
   const abortControllerRef = useRef<AbortController | null>(null)
   const isProcessingRef = useRef(false)
   const speakQueueRef = useRef<string[]>([])
   const isSpeakingQueueRef = useRef(false)
 
-  // Speech recognition (using the improved hook)
+  // Speech recognition
   const {
     transcript,
     interimTranscript,
@@ -91,69 +82,21 @@ export function useVoiceConversation() {
     stopListening,
     resetTranscript,
   } = useSpeechToText({
-    continuous: false, // We'll manage continuous mode via turn machine
+    continuous: false,
     interimResults: true,
     language: settings.recognitionLanguage,
     autoStop: true,
-    silenceMs: settings.silenceMs,
-    onSilenceTimeout: (text) => {
-      // Turn machine handles this
-    },
-    onRecognitionEnded: (text, hadText) => {
-      // Turn machine handles this
-    },
-    onNoSpeech: () => {
-      // Turn machine handles this
-    },
-    minTextLength: 2,
-    maxEmptyRounds: 3,
+    onError: (err) => setError(err),
   })
 
-  // Speech synthesis (using the improved hook)
+  // Speech synthesis
   const {
     speak,
-    speakAll,
     cancel,
     isSpeaking: isSpeakingSynced,
     isSupported: isSpeechSynthesisSupported,
     error: synthesisError,
   } = useSpeechSynthesis()
-
-  // Initialize turn machine
-  useEffect(() => {
-    const config: TurnConfig = {
-      silenceMs: settings.silenceMs,
-      maxEmptyRounds: 3,
-      onStartListening: () => {},
-      onStopListening: () => {},
-      onSendText: (text) => {
-        // This is called by the turn machine when text is ready to send
-        // We'll handle sending via handleSendText
-        handleSendText(text)
-      },
-      onStartSpeaking: (text) => {
-        setIsSpeaking(true)
-        speakResponse(text)
-      },
-      onStopSpeaking: () => {
-        cancel()
-        setIsSpeaking(false)
-      },
-      onError: (message) => {
-        setError(message)
-      },
-      onStateChange: (state) => {
-        turnStateRef.current = state
-      },
-    }
-
-    turnMachineRef.current = createTurnMachine(config)
-    return () => {
-      if (turnMachineRef.current) {
-        turnMachineRef.current.stopConversation()
-      }
-    }
-  }, [settings.silenceMs])
 
   // Load voices
   useEffect(() => {
@@ -237,17 +180,6 @@ export function useVoiceConversation() {
   const setHandsFree = useCallback((enabled: boolean) => {
     setSettings(prev => ({ ...prev, handsFree: enabled }))
   }, [])
-  const setConversationMode = useCallback((enabled: boolean) => {
-    setSettings(prev => ({ ...prev, conversationMode: enabled }))
-  }, [])
-  const setSilenceMs = useCallback((ms: number) => {
-    setSettings(prev => ({ ...prev, silenceMs: ms }))
-    // Update turn machine config
-    if (turnMachineRef.current) {
-      // The turn machine uses the config at creation time
-      // For dynamic updates, we'd need to recreate or add a config update method
-    }
-  }, [])
   const setSelectedVoice = useCallback((voice: SpeechSynthesisVoice | null) => {
     setSettings(prev => ({ ...prev, selectedVoice: voice?.name || null }))
   }, [])
@@ -296,9 +228,6 @@ export function useVoiceConversation() {
     cancel()
     stopListening()
     resetTranscript()
-    if (turnMachineRef.current) {
-      turnMachineRef.current.stopConversation()
-    }
   }, [cancel, stopListening, resetTranscript])
 
   // Select conversation
@@ -315,7 +244,7 @@ export function useVoiceConversation() {
       if (!res.ok) throw new Error("Failed to delete conversation")
       setConversations(prev => prev.filter(c => c.id !== id))
       if (conversationId === id) {
-        const remaining = conversations.filter(c => c.id !== id)
+        const remaining = getConversations().filter(c => c.id !== id)
         if (remaining.length > 0) {
           setConversationId(remaining[0].id)
         } else {
@@ -326,7 +255,7 @@ export function useVoiceConversation() {
       console.error("[Voice Assistant] Delete conversation error:", err)
       setError("Failed to delete conversation")
     }
-  }, [conversationId, conversations, handleNewConversation])
+  }, [conversationId, handleNewConversation])
 
   // Helper to get current conversations
   const getConversations = useCallback(() => conversations, [conversations])
@@ -344,9 +273,6 @@ export function useVoiceConversation() {
     setSpeakingMessageId(null)
     speakQueueRef.current = []
     isSpeakingQueueRef.current = false
-    if (turnMachineRef.current) {
-      turnMachineRef.current.stopConversation()
-    }
   }, [stopListening, cancel])
 
   // Send text message
@@ -413,9 +339,9 @@ export function useVoiceConversation() {
         await speakResponse(data.response)
       }
 
-      // Auto-listen if conversation mode is enabled
-      if (settings.conversationMode) {
-        // Turn machine will handle auto-listen after speaking
+      // Auto-listen if hands-free mode
+      if (settings.handsFree) {
+        setTimeout(() => startListening(), 500)
       }
 
     } catch (err) {
@@ -428,7 +354,7 @@ export function useVoiceConversation() {
       setIsProcessing(false)
       isProcessingRef.current = false
     }
-  }, [conversationId, createConversation, settings.speakReplies])
+  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, startListening])
 
   // Speak response with sentence-level chunking
   const speakResponse = useCallback(async (text: string) => {
@@ -438,18 +364,35 @@ export function useVoiceConversation() {
     if (sentences.length === 0) return
 
     setIsSpeaking(true)
-    
-    try {
-      await speakAll(sentences, {
-        voice: voices.find(v => v.name === settings.selectedVoice) || null,
-        rate: settings.speechRate,
-        pitch: settings.speechPitch,
-        volume: settings.voiceVolume,
-      })
-    } finally {
+    speakQueueRef.current = sentences
+    isSpeakingQueueRef.current = true
+
+    const processQueue = async () => {
+      while (speakQueueRef.current.length > 0 && isSpeakingQueueRef.current) {
+        const sentence = speakQueueRef.current.shift()!
+        if (!sentence.trim()) continue
+
+        try {
+          await new Promise<void>((resolve, reject) => {
+            speak(sentence, {
+              voice: voices.find(v => v.name === settings.selectedVoice) || null,
+              rate: settings.speechRate,
+              pitch: settings.speechPitch,
+              volume: settings.voiceVolume,
+              onEnd: resolve,
+              onError: reject,
+            })
+          })
+        } catch {
+          // Continue with next sentence even if one fails
+        }
+      }
       setIsSpeaking(false)
+      isSpeakingQueueRef.current = false
     }
-  }, [settings, voices, speakAll])
+
+    await processQueue()
+  }, [settings, voices, speak])
 
   // Speak a specific response (from message bubble)
   const handleSpeakResponse = useCallback(async (text: string) => {
@@ -464,29 +407,19 @@ export function useVoiceConversation() {
     setIsSpeaking(false)
   }, [cancel])
 
-  // Handle voice input (mic button)
+  // Handle voice input
   const handleVoiceInput = useCallback(() => {
-    if (!turnMachineRef.current) return
-    
-    const state = turnMachineRef.current.getState()
-    
-    if (state.status === 'LISTENING') {
-      // User tapped mic while listening
+    if (isListening) {
+      stopListening()
       if (transcript.trim()) {
-        // Send accumulated text
-        turnMachineRef.current.dispatch({ type: 'USER_STOP' })
-      } else {
-        // No text - stop conversation
-        turnMachineRef.current.stopConversation()
+        handleSendText(transcript)
+        resetTranscript()
       }
-    } else if (state.status === 'SPEAKING') {
-      // Barge in - stop speaking and start listening
-      turnMachineRef.current.bargeIn()
     } else {
-      // Idle, thinking, error, or paused - start conversation
-      turnMachineRef.current.startConversation()
+      resetTranscript()
+      startListening()
     }
-  }, [transcript])
+  }, [isListening, transcript, handleSendText, stopListening, startListening, resetTranscript])
 
   // Clear error
   const clearError = useCallback(() => {
@@ -494,15 +427,10 @@ export function useVoiceConversation() {
   }, [])
 
   // Voice state for UI
-  const voiceState = (() => {
-    const turnState = turnStateRef.current
-    if (turnState.status === 'LISTENING') return "listening" as const
-    if (turnState.status === 'SENDING' || turnState.status === 'THINKING') return "thinking" as const
-    if (turnState.status === 'SPEAKING') return "speaking" as const
-    if (turnState.status === 'ERROR') return "error" as const
-    if (turnState.status === 'PAUSED') return "error" as const
-    return "idle" as const
-  })()
+  const voiceState = (isListening ? "listening" : 
+    isProcessing ? "thinking" : 
+    isSpeaking ? "speaking" : 
+    error ? "error" : "idle") as "idle" | "listening" | "thinking" | "speaking" | "error"
 
   // Check if voice is supported
   const isVoiceSupported = isSpeechRecognitionSupported && isSpeechSynthesisSupported
@@ -531,10 +459,6 @@ export function useVoiceConversation() {
     setSpeakReplies,
     handsFree: settings.handsFree,
     setHandsFree,
-    conversationMode: settings.conversationMode,
-    setConversationMode,
-    silenceMs: settings.silenceMs,
-    setSilenceMs,
     recognitionLanguage: settings.recognitionLanguage,
     setRecognitionLanguage,
     speechRate: settings.speechRate,
@@ -582,4 +506,5 @@ export function useVoiceConversation() {
   }
 }
 
+// Import speech helpers (they're pure functions, safe to import here)
 import { splitIntoSentences, stripMarkdownForSpeech } from "@/lib/voice/speech-helpers"

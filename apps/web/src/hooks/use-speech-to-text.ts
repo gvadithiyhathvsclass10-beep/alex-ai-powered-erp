@@ -6,25 +6,30 @@ interface SpeechRecognitionEvent extends Event {
   resultIndex: number
   results: SpeechRecognitionResultList
 }
+
 interface SpeechRecognitionErrorEvent extends Event {
   error: string
   message: string
 }
+
 interface SpeechRecognitionResultList {
   length: number
   item(index: number): SpeechRecognitionResult
   [index: number]: SpeechRecognitionResult
 }
+
 interface SpeechRecognitionResult {
   length: number
   item(index: number): SpeechRecognitionAlternative
   [index: number]: SpeechRecognitionAlternative
   isFinal: boolean
 }
+
 interface SpeechRecognitionAlternative {
   transcript: string
   confidence: number
 }
+
 interface SpeechRecognition extends EventTarget {
   continuous: boolean
   interimResults: boolean
@@ -40,7 +45,14 @@ interface SpeechRecognition extends EventTarget {
   onresult: ((this: SpeechRecognition, ev: SpeechRecognitionEvent) => any) | null
   onerror: ((this: SpeechRecognition, ev: SpeechRecognitionErrorEvent) => any) | null
   onnomatch: ((this: SpeechRecognition, ev: SpeechRecognitionEvent) => any) | null
+  onaudiostart: ((this: SpeechRecognition, ev: Event) => any) | null
+  onaudioend: ((this: SpeechRecognition, ev: Event) => any) | null
+  onsoundstart: ((this: SpeechRecognition, ev: Event) => any) | null
+  onsoundend: ((this: SpeechRecognition, ev: Event) => any) | null
+  onspeechstart: ((this: SpeechRecognition, ev: Event) => any) | null
+  onspeechend: ((this: SpeechRecognition, ev: Event) => any) | null
 }
+
 interface SpeechGrammarList {
   length: number
   item(index: number): SpeechGrammar
@@ -48,10 +60,12 @@ interface SpeechGrammarList {
   addFromURI(src: string, weight?: number): void
   addFromString(string: string, weight?: number): void
 }
+
 interface SpeechGrammar {
   src: string
   weight: number
 }
+
 interface WindowWithSpeechRecognition extends Window {
   SpeechRecognition?: { new(): SpeechRecognition }
   webkitSpeechRecognition?: { new(): SpeechRecognition }
@@ -60,40 +74,60 @@ interface WindowWithSpeechRecognition extends Window {
 }
 
 export interface UseSpeechToTextOptions {
+  /** Called when final transcript is available */
   onResult?: (transcript: string) => void
-  onInterim?: (transcript: string) => void
+  /** Called when recognition starts */
   onStart?: () => void
+  /** Called when recognition ends */
   onEnd?: () => void
+  /** Called when recognition error occurs */
   onError?: (error: string) => void
+  /** Continuous recognition (default: false) */
   continuous?: boolean
+  /** Return interim results (default: true) */
   interimResults?: boolean
+  /** Language (default: 'en-US') */
   language?: string
+  /** Auto-stop on silence (default: true) */
   autoStop?: boolean
-  silenceMs?: number
-  onSilenceTimeout?: (text: string) => void
-  onRecognitionEnded?: (text: string, hadText: boolean) => void
-  onNoSpeech?: () => void
-  minTextLength?: number
-  maxEmptyRounds?: number
 }
+
 export interface UseSpeechToTextReturn {
+  /** Current final transcript */
   transcript: string
+  /** Current interim (partial) transcript */
   interimTranscript: string
+  /** Whether recognition is active */
   isListening: boolean
+  /** Whether browser supports speech recognition */
   isSupported: boolean
+  /** Current error message if any */
   error: string | null
+  /** Audio level for visualization (0-1) */
   audioLevel: number
+  /** Start listening */
   startListening: () => Promise<void>
+  /** Stop listening */
   stopListening: () => void
+  /** Reset transcript */
   resetTranscript: () => void
+  /** Retry after error */
   retryListening: () => void
 }
 
+/**
+ * Shared speech-to-text hook for all chat interfaces.
+ * Provides consistent behavior across ChatComposer, RAGChat, VoiceAssistant, etc.
+ */
 export function useSpeechToText({
-  onResult, onInterim, onStart, onEnd, onError,
-  continuous = false, interimResults = true, language = "en-US", autoStop = true,
-  silenceMs = 1500, onSilenceTimeout, onRecognitionEnded, onNoSpeech,
-  minTextLength = 2, maxEmptyRounds = 3,
+  onResult,
+  onStart,
+  onEnd,
+  onError,
+  continuous = false,
+  interimResults = true,
+  language = "en-US",
+  autoStop = true,
 }: UseSpeechToTextOptions = {}): UseSpeechToTextReturn {
   const [transcript, setTranscript] = useState("")
   const [interimTranscript, setInterimTranscript] = useState("")
@@ -102,89 +136,96 @@ export function useSpeechToText({
   const [error, setError] = useState<string | null>(null)
   const [audioLevel, setAudioLevel] = useState(0)
 
-  const transcriptRef = useRef("")
-  const interimRef = useRef("")
-  const isListeningRef = useRef(false)
   const recognitionRef = useRef<SpeechRecognition | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const analyserRef = useRef<AnalyserNode | null>(null)
   const audioStreamRef = useRef<MediaStream | null>(null)
   const animationFrameRef = useRef<number | null>(null)
   const cleanupRef = useRef(false)
-  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const emptyRoundsRef = useRef(0)
+  const isListeningRef = useRef(false)
 
-  const clearSilenceTimer = useCallback(() => {
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current)
-      silenceTimerRef.current = null
+  // Check browser support on mount
+  useEffect(() => {
+    const win = window as WindowWithSpeechRecognition
+    const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
+    setIsSupported(!!SpeechRecognition)
+  }, [])
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      cleanupRef.current = true
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current)
+      }
+      if (audioContextRef.current) {
+        audioContextRef.current.close()
+      }
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach(track => track.stop())
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop()
+        } catch {}
+      }
     }
   }, [])
 
-  const startSilenceTimer = useCallback(() => {
-    clearSilenceTimer()
-    silenceTimerRef.current = setTimeout(() => {
-      if (transcriptRef.current.trim().length >= minTextLength) {
-        onSilenceTimeout?.(transcriptRef.current.trim())
-      } else if (!cleanupRef.current) {
-        startSilenceTimer()
-      }
-    }, silenceMs)
-  }, [silenceMs, minTextLength, onSilenceTimeout, clearSilenceTimer])
-
-  const clearEmptyRounds = useCallback(() => {
-    emptyRoundsRef.current = 0
-  }, [])
-
-  const incrementEmptyRounds = useCallback(() => {
-    emptyRoundsRef.current += 1
+  const updateAudioLevel = useCallback(() => {
+    if (!analyserRef.current || cleanupRef.current) return
+    
+    const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount)
+    analyserRef.current.getByteFrequencyData(dataArray)
+    
+    const sum = dataArray.reduce((a, b) => a + b, 0)
+    const average = sum / dataArray.length
+    const normalized = Math.min(average / 128, 1)
+    
+    setAudioLevel(normalized)
+    
+    if (!cleanupRef.current) {
+      animationFrameRef.current = requestAnimationFrame(updateAudioLevel)
+    }
   }, [])
 
   const createRecognition = useCallback((): SpeechRecognition | null => {
     const win = window as WindowWithSpeechRecognition
     const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!SpeechRecognition) return null
+    
     const recognition = new SpeechRecognition()
-    recognition.continuous = false
-    recognition.interimResults = true
-    recognition.lang = "en-US"
+    recognition.continuous = continuous
+    recognition.interimResults = interimResults
+    recognition.lang = language
     recognition.maxAlternatives = 1
+    
+    // Add grammar for punctuation if available
     const SpeechGrammarList = win.SpeechGrammarList || win.webkitSpeechGrammarList
     if (SpeechGrammarList) {
       const grammar = new SpeechGrammarList()
       grammar.addFromString('#JSGF V1.0; grammar punctuation; public <punc> = . | ? | ! | , | ; | : ;', 1)
       recognition.grammars = grammar
     }
+    
     return recognition
-  }, [])
-
-  const updateAudioLevel = useCallback(() => {
-    if (!analyserRef.current || cleanupRef.current) return
-    const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount)
-    analyserRef.current.getByteFrequencyData(dataArray)
-    const sum = dataArray.reduce((a, b) => a + b, 0)
-    const average = sum / dataArray.length
-    setAudioLevel(Math.min(average / 128, 1))
-    if (!cleanupRef.current) animationFrameRef.current = requestAnimationFrame(updateAudioLevel)
-  }, [])
+  }, [continuous, interimResults, language])
 
   const startListening = useCallback(async () => {
     if (isListeningRef.current || !isSupported) return
+    
     setError(null)
+    
     try {
-      transcriptRef.current = ""
-      interimRef.current = ""
-      setTranscript("")
-      setInterimTranscript("")
-      emptyRoundsRef.current = 0
-      if (silenceTimerRef.current) {
-        clearTimeout(silenceTimerRef.current)
-        silenceTimerRef.current = null
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      // Request microphone access directly - most reliable approach
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        } 
       })
+      
       audioStreamRef.current = stream
       const audioContext = new AudioContext()
       audioContextRef.current = audioContext
@@ -194,36 +235,30 @@ export function useSpeechToText({
       analyser.smoothingTimeConstant = 0.8
       source.connect(analyser)
       analyserRef.current = analyser
-
-      const win = window as WindowWithSpeechRecognition
-      const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
-      if (!SpeechRecognition) throw new Error("Speech recognition not supported")
-      const recognition = new SpeechRecognition()
-      recognition.continuous = false
-      recognition.interimResults = true
-      recognition.lang = "en-US"
-      recognition.maxAlternatives = 1
-      const SpeechGrammarList = win.SpeechGrammarList || win.webkitSpeechGrammarList
-      if (SpeechGrammarList) {
-        const grammar = new SpeechGrammarList()
-        grammar.addFromString('#JSGF V1.0; grammar punctuation; public <punc> = . | ? | ! | , | ; | : ;', 1)
-        recognition.grammars = grammar
+      
+      // Create a fresh recognition instance for this session
+      const recognition = createRecognition()
+      if (!recognition) {
+        throw new Error("Speech recognition not supported")
       }
-
+      
+      // Start audio level visualization
       updateAudioLevel()
-
+      
+      // Set up recognition handlers
       recognition.onstart = () => {
         setIsListening(true)
         isListeningRef.current = true
         setError(null)
+        onStart?.()
       }
+      
       recognition.onend = () => {
         setIsListening(false)
         isListeningRef.current = false
-        const hadText = transcriptRef.current.trim().length > 0
-        const finalText = transcriptRef.current.trim()
+        // Stop audio visualization
         if (audioStreamRef.current) {
-          audioStreamRef.current.getTracks().forEach(t => t.stop())
+          audioStreamRef.current.getTracks().forEach(track => track.stop())
           audioStreamRef.current = null
         }
         if (audioContextRef.current) {
@@ -235,37 +270,33 @@ export function useSpeechToText({
           animationFrameRef.current = null
         }
         setAudioLevel(0)
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current)
-          silenceTimerRef.current = null
-        }
-        onRecognitionEnded?.(finalText, hadText)
+        onEnd?.()
       }
+      
       recognition.onresult = (event: SpeechRecognitionEvent) => {
         let interim = ""
         let final = ""
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i]
-          const alternative = result[0]
-          if (result.isFinal) final += alternative.transcript
-          else interim += alternative.transcript
+          if (result.isFinal) {
+            final += result[0].transcript
+          } else {
+            interim += result[0].transcript
+          }
         }
-        interimRef.current = interim
         setInterimTranscript(interim)
         if (final) {
-          const newTranscript = transcriptRef.current + (transcriptRef.current ? " " : "") + final
-          transcriptRef.current = newTranscript
+          const newTranscript = transcript + " " + final
           setTranscript(newTranscript)
+          onResult?.(final)
         }
       }
+      
       recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
         console.error("Speech recognition error:", event.error)
         setIsListening(false)
         isListeningRef.current = false
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current)
-          silenceTimerRef.current = null
-        }
+        
         const messages: Record<string, string> = {
           'not-allowed': 'Microphone permission was denied. Please allow microphone access in browser settings (click 🔒 lock icon in address bar).',
           'service-not-allowed': 'Speech recognition service is not available in this browser.',
@@ -273,21 +304,29 @@ export function useSpeechToText({
           'audio-capture': 'No microphone found or microphone access failed. Please check your microphone.',
           'network': 'Network error occurred during speech recognition. Please check your connection.',
           'aborted': 'Voice input was cancelled.',
-          'language-not-supported': 'The selected language is not supported for speech recognition.'
+          'language-not-supported': 'The selected language is not supported for speech recognition.',
         }
+        
         const errorMessage = messages[event.error] || `Speech recognition failed: ${event.error}`
         setError(errorMessage)
-        if (event.error === 'no-speech') {
-          onNoSpeech?.()
-        }
+        onError?.(errorMessage)
       }
+      
       recognition.onnomatch = () => {
-        setError("No speech matched. Please try again.")
+        const errorMessage = "No speech matched. Please try again."
+        setError(errorMessage)
+        onError?.(errorMessage)
       }
+      
+      // Store recognition instance in ref for cleanup
       recognitionRef.current = recognition
+      
       recognition.start()
+      setTranscript("")
+      setInterimTranscript("")
     } catch (err) {
       console.error("Failed to start recognition:", err)
+      
       let errorMessage = "Failed to start voice recognition."
       if (err instanceof Error) {
         if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
@@ -300,22 +339,26 @@ export function useSpeechToText({
           errorMessage = "Security error: This page must be served over HTTPS (or localhost) for microphone access."
         }
       }
+      
       setError(errorMessage)
+      onError?.(errorMessage)
     }
-  }, [isSupported, updateAudioLevel, onRecognitionEnded, onNoSpeech])
+  }, [createRecognition, isSupported, onStart, onEnd, onError, transcript, updateAudioLevel])
 
   const stopListening = useCallback(() => {
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current)
-      silenceTimerRef.current = null
-    }
+    // Stop recognition
     if (recognitionRef.current) {
-      if (isListeningRef.current) recognitionRef.current.stop()
-      else recognitionRef.current.abort()
+      if (isListeningRef.current) {
+        recognitionRef.current.stop()
+      } else {
+        recognitionRef.current.abort()
+      }
       recognitionRef.current = null
     }
+    
+    // Cleanup audio resources
     if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach(t => t.stop())
+      audioStreamRef.current.getTracks().forEach(track => track.stop())
       audioStreamRef.current = null
     }
     if (audioContextRef.current) {
@@ -332,39 +375,16 @@ export function useSpeechToText({
   }, [])
 
   const resetTranscript = useCallback(() => {
-    transcriptRef.current = ""
-    interimRef.current = ""
     setTranscript("")
     setInterimTranscript("")
-    emptyRoundsRef.current = 0
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current)
-      silenceTimerRef.current = null
-    }
   }, [])
 
   const retryListening = useCallback(() => {
     setError(null)
     stopListening()
+    // Small delay to ensure clean state
     setTimeout(() => startListening(), 100)
   }, [startListening, stopListening])
-
-  useEffect(() => {
-    const win = window as WindowWithSpeechRecognition
-    const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
-    setIsSupported(!!SpeechRecognition)
-  }, [])
-
-  useEffect(() => () => {
-    cleanupRef.current = true
-    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
-    if (audioContextRef.current) audioContextRef.current.close()
-    if (audioStreamRef.current) audioStreamRef.current.getTracks().forEach(t => t.stop())
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop() } catch {}
-    }
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current)
-  }, [])
 
   return {
     transcript,
@@ -376,6 +396,6 @@ export function useSpeechToText({
     startListening,
     stopListening,
     resetTranscript,
-    retryListening
+    retryListening,
   }
 }

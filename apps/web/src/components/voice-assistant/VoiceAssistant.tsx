@@ -28,10 +28,6 @@ export function VoiceAssistant() {
     setSpeakReplies,
     handsFree,
     setHandsFree,
-    conversationMode,
-    setConversationMode,
-    silenceMs,
-    setSilenceMs,
     recognitionLanguage,
     setRecognitionLanguage,
     speechRate,
@@ -152,10 +148,6 @@ export function VoiceAssistant() {
         setSpeakReplies={setSpeakReplies}
         handsFree={handsFree}
         setHandsFree={setHandsFree}
-        conversationMode={conversationMode}
-        setConversationMode={setConversationMode}
-        silenceMs={silenceMs}
-        setSilenceMs={setSilenceMs}
         recognitionLanguage={recognitionLanguage}
         setRecognitionLanguage={setRecognitionLanguage}
         speechRate={speechRate}
@@ -189,9 +181,6 @@ export function VoiceAssistant() {
           onSettingsClick={() => setShowSettings(true)}
           speakReplies={speakReplies}
           onSpeakRepliesToggle={setSpeakReplies}
-          conversationMode={conversationMode}
-          onConversationModeToggle={setConversationMode}
-          onEndConversation={handleStop}
         />
 
         {/* Transcript */}
@@ -207,6 +196,9 @@ export function VoiceAssistant() {
           onStopSpeak={handleStopSpeaking}
         />
 
+        {/* Voice Orb (only when empty) */}
+        {/* The orb is now integrated into the empty state in TranscriptList */}
+
         {/* Voice Dock */}
         <VoiceDock
           inputText={inputText}
@@ -221,7 +213,6 @@ export function VoiceAssistant() {
           transcript={transcript}
           interimTranscript={interimTranscript}
           onStop={handleStop}
-          conversationMode={conversationMode}
         />
       </div>
     </div>
