@@ -54,6 +54,9 @@ export async function POST(
     }))
 
     // Generate AI response using generateText directly (not SharedServiceChatAdapter)
+    // Voice requests get a hard deadline (~30s total) and at most 1 retry.
+    // Use a fast non-reasoning model by not specifying one (falls back to provider default which is fast).
+    // Raise maxTokens to 800 so reasoning models aren't cut off mid-thought.
     let result
     try {
       result = await generateText({
@@ -63,14 +66,28 @@ export async function POST(
         messages: historyMessages,
         prompt: text.trim(),
         temperature: 0.6,
-        maxTokens: 500,
-        timeoutMs: 45000,
+        maxTokens: 800,
+        timeoutMs: 25000, // per-attempt timeout
       })
     } catch (aiError) {
       // AI errors (config, auth, rate limit, timeout, network) -> return formatted error
       const { status, body } = formatAIServiceErrorResponse(aiError)
       console.error('[Voice Assistant] AI generation error:', aiError)
       return NextResponse.json(body, { status })
+    }
+
+    // If provider returned empty/blank text (reasoning models can do this when maxTokens is small),
+    // treat it as an error with a clear message instead of an empty reply.
+    if (!result.text || !result.text.trim()) {
+      return NextResponse.json(
+        {
+          error: 'The AI returned an empty response. This can happen with reasoning models when the token limit is too low. Please try again or contact support.',
+          code: 'EMPTY_AI_RESPONSE',
+          provider: result.provider,
+          model: result.model,
+        },
+        { status: 502 }
+      )
     }
 
     // Save both messages in a transaction

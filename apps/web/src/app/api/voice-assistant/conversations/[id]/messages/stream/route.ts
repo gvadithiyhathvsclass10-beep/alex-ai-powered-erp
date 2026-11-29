@@ -1,6 +1,7 @@
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { getUserChatProvider } from '@/lib/rag/generation'
+import { generateText } from '@/lib/ai/service'
+import { formatAIServiceErrorResponse } from '@/lib/ai/service'
 
 export async function POST(
   request: Request,
@@ -41,9 +42,6 @@ export async function POST(
       }
     })
 
-    // Get AI provider
-    const chatProvider = await getUserChatProvider(user.id)
-
     // Get conversation history for context
     const history = await prisma.message.findMany({
       where: { conversationId: id },
@@ -63,10 +61,6 @@ No markdown, no bullet points, no code fences, no emojis, no special formatting.
 Speak naturally as if talking to a student. Be concise but helpful.
 If asked for code or details, you may provide them but keep the spoken version brief.`
 
-    // Check if provider supports streaming
-    const provider = await getUserChatProvider(user.id)
-    const hasStream = typeof (provider as any).generateStream === 'function'
-
     // Create a ReadableStream for SSE
     const stream = new ReadableStream({
       async start(controller) {
@@ -77,35 +71,49 @@ If asked for code or details, you may provide them but keep the spoken version b
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
         }
 
-        try {
-          // Save user message is already done above
+        const sendError = (errorMessage: string, code: string, provider?: string, model?: string, status = 502) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: errorMessage, code, provider, model })}\n\n`))
+        }
 
-          if (hasStream) {
-            // Stream the response
-            for await (const delta of (provider as any).generateStream({
-              query: text.trim(),
-              context: [],
+        try {
+          // Generate AI response with hard deadline (~30s total) and at most 1 retry
+          let result
+          try {
+            result = await generateText({
+              userId: user.id,
+              taskType: 'chat',
               systemPrompt,
-              history: historyMessages
-            })) {
-              fullResponse += delta
-              sendEvent({ delta })
-            }
-          } else {
-            // Fallback to non-streaming
-            const response = await provider.generate({
-              query: text.trim(),
-              context: [],
-              systemPrompt,
-              history: historyMessages
+              messages: historyMessages,
+              prompt: text.trim(),
+              temperature: 0.6,
+              maxTokens: 800,
+              timeoutMs: 25000, // per-attempt timeout
             })
-            fullResponse = response.answer
-            // Simulate streaming by sending in chunks
-            const words = fullResponse.split(' ')
-            for (const word of words) {
-              sendEvent({ delta: word + ' ' })
-              await new Promise(resolve => setTimeout(resolve, 30))
-            }
+          } catch (aiError) {
+            const { status, body } = formatAIServiceErrorResponse(aiError)
+            sendError(body.error, body.code, body.provider, body.model, status)
+            return
+          }
+
+          // If provider returned empty/blank text, treat as error
+          if (!result.text || !result.text.trim()) {
+            sendError(
+              'The AI returned an empty response. This can happen with reasoning models when the token limit is too low. Please try again or contact support.',
+              'EMPTY_AI_RESPONSE',
+              result.provider,
+              result.model,
+              502
+            )
+            return
+          }
+
+          fullResponse = result.text
+
+          // Send the response in sentence chunks for better UX
+          const sentences = fullResponse.match(/[^.!?]+[.!?]+/g) || [fullResponse]
+          for (const sentence of sentences) {
+            sendEvent({ delta: sentence.trim() + ' ' })
+            await new Promise(resolve => setTimeout(resolve, 30))
           }
 
           // Save assistant response
@@ -118,11 +126,11 @@ If asked for code or details, you may provide them but keep the spoken version b
             }
           })
 
-          sendEvent({ done: true, provider: 'assistant', model: 'unknown' })
+          sendEvent({ done: true, provider: result.provider, model: result.model })
         } catch (error) {
           console.error('[Voice Assistant Stream] Error:', error)
           const errorMessage = error instanceof Error ? error.message : 'Failed to generate response'
-          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ error: errorMessage })}\n\n`))
+          sendError(errorMessage, 'INTERNAL_AI_ERROR')
         } finally {
           controller.close()
         }

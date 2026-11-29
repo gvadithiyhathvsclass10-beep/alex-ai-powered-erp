@@ -76,12 +76,20 @@ interface WindowWithSpeechRecognition extends Window {
 export interface UseSpeechToTextOptions {
   /** Called when final transcript is available */
   onResult?: (transcript: string) => void
+  /** Called when interim transcript is available */
+  onInterim?: (transcript: string) => void
   /** Called when recognition starts */
   onStart?: () => void
   /** Called when recognition ends */
   onEnd?: () => void
   /** Called when recognition error occurs */
   onError?: (error: string) => void
+  /** Called when silence timeout occurs with accumulated text */
+  onSilenceTimeout?: (text: string) => void
+  /** Called when recognition session ends with final text and whether there was text */
+  onRecognitionEnded?: (text: string, hadText: boolean) => void
+  /** Called when no speech was detected */
+  onNoSpeech?: () => void
   /** Continuous recognition (default: false) */
   continuous?: boolean
   /** Return interim results (default: true) */
@@ -90,6 +98,12 @@ export interface UseSpeechToTextOptions {
   language?: string
   /** Auto-stop on silence (default: true) */
   autoStop?: boolean
+  /** Silence timeout in ms (default: 1500) */
+  silenceMs?: number
+  /** Max empty rounds before pausing (default: 3) */
+  maxEmptyRounds?: number
+  /** Minimum text length to consider valid (default: 2) */
+  minTextLength?: number
 }
 
 export interface UseSpeechToTextReturn {
@@ -121,13 +135,20 @@ export interface UseSpeechToTextReturn {
  */
 export function useSpeechToText({
   onResult,
+  onInterim,
   onStart,
   onEnd,
   onError,
+  onSilenceTimeout,
+  onRecognitionEnded,
+  onNoSpeech,
   continuous = false,
   interimResults = true,
   language = "en-US",
   autoStop = true,
+  silenceMs = 1500,
+  maxEmptyRounds = 3,
+  minTextLength = 2,
 }: UseSpeechToTextOptions = {}): UseSpeechToTextReturn {
   const [transcript, setTranscript] = useState("")
   const [interimTranscript, setInterimTranscript] = useState("")
@@ -143,11 +164,20 @@ export function useSpeechToText({
   const animationFrameRef = useRef<number | null>(null)
   const cleanupRef = useRef(false)
   const isListeningRef = useRef(false)
+  const transcriptRef = useRef("")
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const emptyRoundsRef = useRef(0)
+  
+  // Refs for recursive functions to avoid temporal dead zone issues
+  const updateAudioLevelRef = useRef<() => void>(() => {})
+  const startSilenceTimerRef = useRef<() => void>(() => {})
 
   // Check browser support on mount
   useEffect(() => {
     const win = window as WindowWithSpeechRecognition
     const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
+    // setState in effect is intentional here for initial support detection
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     setIsSupported(!!SpeechRecognition)
   }, [])
 
@@ -169,8 +199,35 @@ export function useSpeechToText({
           recognitionRef.current.stop()
         } catch {}
       }
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current)
+      }
     }
   }, [])
+
+  // Define callbacks in order to avoid hoisting issues
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
+  }, [])
+
+  const startSilenceTimer = useCallback(() => {
+    clearSilenceTimer()
+    silenceTimerRef.current = setTimeout(() => {
+      if (transcriptRef.current.trim().length >= minTextLength) {
+        onSilenceTimeout?.(transcriptRef.current.trim())
+      } else if (!cleanupRef.current) {
+        startSilenceTimerRef.current()
+      }
+    }, silenceMs)
+  }, [silenceMs, minTextLength, onSilenceTimeout, clearSilenceTimer])
+  
+  // Keep ref in sync
+  useEffect(() => {
+    startSilenceTimerRef.current = startSilenceTimer
+  }, [startSilenceTimer])
 
   const updateAudioLevel = useCallback(() => {
     if (!analyserRef.current || cleanupRef.current) return
@@ -185,9 +242,14 @@ export function useSpeechToText({
     setAudioLevel(normalized)
     
     if (!cleanupRef.current) {
-      animationFrameRef.current = requestAnimationFrame(updateAudioLevel)
+      animationFrameRef.current = requestAnimationFrame(updateAudioLevelRef.current)
     }
   }, [])
+  
+  // Keep ref in sync
+  useEffect(() => {
+    updateAudioLevelRef.current = updateAudioLevel
+  }, [updateAudioLevel])
 
   const createRecognition = useCallback((): SpeechRecognition | null => {
     const win = window as WindowWithSpeechRecognition
@@ -195,7 +257,7 @@ export function useSpeechToText({
     if (!SpeechRecognition) return null
     
     const recognition = new SpeechRecognition()
-    recognition.continuous = continuous
+    recognition.continuous = false // We handle continuous manually for better control
     recognition.interimResults = interimResults
     recognition.lang = language
     recognition.maxAlternatives = 1
@@ -209,7 +271,7 @@ export function useSpeechToText({
     }
     
     return recognition
-  }, [continuous, interimResults, language])
+  }, [interimResults, language])
 
   const startListening = useCallback(async () => {
     if (isListeningRef.current || !isSupported) return
@@ -242,8 +304,14 @@ export function useSpeechToText({
         throw new Error("Speech recognition not supported")
       }
       
+      // Reset transcript and empty rounds for new session
+      transcriptRef.current = ""
+      emptyRoundsRef.current = 0
+      setTranscript("")
+      setInterimTranscript("")
+      
       // Start audio level visualization
-      updateAudioLevel()
+      updateAudioLevelRef.current()
       
       // Set up recognition handlers
       recognition.onstart = () => {
@@ -270,6 +338,13 @@ export function useSpeechToText({
           animationFrameRef.current = null
         }
         setAudioLevel(0)
+        if (silenceTimerRef.current) {
+          clearTimeout(silenceTimerRef.current)
+          silenceTimerRef.current = null
+        }
+        const hadText = transcriptRef.current.trim().length > 0
+        const finalText = transcriptRef.current.trim()
+        onRecognitionEnded?.(finalText, hadText)
         onEnd?.()
       }
       
@@ -285,8 +360,10 @@ export function useSpeechToText({
           }
         }
         setInterimTranscript(interim)
+        onInterim?.(interim)
         if (final) {
-          const newTranscript = transcript + " " + final
+          const newTranscript = transcriptRef.current + (transcriptRef.current ? " " : "") + final
+          transcriptRef.current = newTranscript
           setTranscript(newTranscript)
           onResult?.(final)
         }
@@ -296,6 +373,11 @@ export function useSpeechToText({
         console.error("Speech recognition error:", event.error)
         setIsListening(false)
         isListeningRef.current = false
+        
+        if (silenceTimerRef.current) {
+          clearTimeout(silenceTimerRef.current)
+          silenceTimerRef.current = null
+        }
         
         const messages: Record<string, string> = {
           'not-allowed': 'Microphone permission was denied. Please allow microphone access in browser settings (click 🔒 lock icon in address bar).',
@@ -310,6 +392,10 @@ export function useSpeechToText({
         const errorMessage = messages[event.error] || `Speech recognition failed: ${event.error}`
         setError(errorMessage)
         onError?.(errorMessage)
+        
+        if (event.error === 'no-speech') {
+          onNoSpeech?.()
+        }
       }
       
       recognition.onnomatch = () => {
@@ -322,8 +408,6 @@ export function useSpeechToText({
       recognitionRef.current = recognition
       
       recognition.start()
-      setTranscript("")
-      setInterimTranscript("")
     } catch (err) {
       console.error("Failed to start recognition:", err)
       
@@ -343,7 +427,7 @@ export function useSpeechToText({
       setError(errorMessage)
       onError?.(errorMessage)
     }
-  }, [createRecognition, isSupported, onStart, onEnd, onError, transcript, updateAudioLevel])
+  }, [createRecognition, isSupported, onStart, onEnd, onError, onRecognitionEnded, onNoSpeech])
 
   const stopListening = useCallback(() => {
     // Stop recognition
@@ -354,6 +438,12 @@ export function useSpeechToText({
         recognitionRef.current.abort()
       }
       recognitionRef.current = null
+    }
+    
+    // Clear silence timer
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
     }
     
     // Cleanup audio resources
@@ -375,6 +465,8 @@ export function useSpeechToText({
   }, [])
 
   const resetTranscript = useCallback(() => {
+    transcriptRef.current = ""
+    emptyRoundsRef.current = 0
     setTranscript("")
     setInterimTranscript("")
   }, [])

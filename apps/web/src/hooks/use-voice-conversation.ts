@@ -13,6 +13,8 @@ interface VoiceSettings {
   speechRate: number
   speechPitch: number
   voiceVolume: number
+  silenceMs: number
+  maxEmptyRounds: number
 }
 
 const SETTINGS_STORAGE_KEY = "alex-voice-settings"
@@ -26,6 +28,8 @@ function getDefaultSettings(): VoiceSettings {
     speechRate: 1,
     speechPitch: 1,
     voiceVolume: 1,
+    silenceMs: 1500,
+    maxEmptyRounds: 3,
   }
 }
 
@@ -46,6 +50,12 @@ function saveSettings(settings: VoiceSettings): void {
   } catch {}
 }
 
+// Extended message type with failure/retry state
+interface VoiceMessage extends Message {
+  failed?: boolean
+  retryable?: boolean
+}
+
 export function useVoiceConversation() {
   // Voice settings (persisted in localStorage)
   const [settings, setSettings] = useState<VoiceSettings>(() => loadSettings())
@@ -53,7 +63,7 @@ export function useVoiceConversation() {
 
   // Conversation state (server as source of truth)
   const [conversationId, setConversationId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<Message[]>([])
+  const [messages, setMessages] = useState<VoiceMessage[]>([])
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [isLoadingConversations, setIsLoadingConversations] = useState(true)
   const [isLoadingMessages, setIsLoadingMessages] = useState(false)
@@ -61,14 +71,20 @@ export function useVoiceConversation() {
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
+  const [errorProvider, setErrorProvider] = useState<string | null>(null)
+  const [errorModel, setErrorModel] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
+  const [healthInfo, setHealthInfo] = useState<{ provider?: string; model?: string; source?: string } | null>(null)
 
   // Refs
   const abortControllerRef = useRef<AbortController | null>(null)
   const isProcessingRef = useRef(false)
   const speakQueueRef = useRef<string[]>([])
   const isSpeakingQueueRef = useRef(false)
+  const pendingUserMessageRef = useRef<string | null>(null)
+  const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Speech recognition
   const {
@@ -86,6 +102,8 @@ export function useVoiceConversation() {
     interimResults: true,
     language: settings.recognitionLanguage,
     autoStop: true,
+    silenceMs: settings.silenceMs,
+    maxEmptyRounds: settings.maxEmptyRounds,
     onError: (err) => setError(err),
   })
 
@@ -138,24 +156,28 @@ export function useVoiceConversation() {
 
   // Load messages when conversationId changes
   useEffect(() => {
-    if (!conversationId) {
-      setMessages([])
-      return
-    }
     let mounted = true
-    setIsLoadingMessages(true)
     const loadMessages = async () => {
+      if (!conversationId) {
+        if (mounted) setMessages([])
+        if (mounted) setIsLoadingMessages(false)
+        return
+      }
+      if (mounted) setIsLoadingMessages(true)
       try {
         const res = await fetch(`/api/voice-assistant/conversations/${conversationId}`)
         if (!res.ok) throw new Error("Failed to load messages")
         const data = await res.json()
         if (mounted) {
-          setMessages((data.conversation?.messages || []).map((m: any) => ({
+          const msgs = (data.conversation?.messages || []).map((m: { id: string; role: string; content: string; timestamp: string }) => ({
             id: m.id,
             role: m.role,
             content: m.content,
             timestamp: m.timestamp,
-          })))
+            failed: false,
+            retryable: false,
+          }))
+          setMessages(msgs)
         }
       } catch (err) {
         console.error("[Voice Assistant] Failed to load messages:", err)
@@ -195,6 +217,12 @@ export function useVoiceConversation() {
   const setVoiceVolume = useCallback((volume: number) => {
     setSettings(prev => ({ ...prev, voiceVolume: volume }))
   }, [])
+  const setSilenceMs = useCallback((ms: number) => {
+    setSettings(prev => ({ ...prev, silenceMs: ms }))
+  }, [])
+  const setMaxEmptyRounds = useCallback((rounds: number) => {
+    setSettings(prev => ({ ...prev, maxEmptyRounds: rounds }))
+  }, [])
 
   // Create new conversation (lazy - only when first message sent)
   const createConversation = useCallback(async (): Promise<string> => {
@@ -223,6 +251,10 @@ export function useVoiceConversation() {
     setConversationId(null)
     setMessages([])
     setError(null)
+    setErrorCode(null)
+    setErrorProvider(null)
+    setErrorModel(null)
+    setHealthInfo(null)
     setIsProcessing(false)
     isProcessingRef.current = false
     cancel()
@@ -244,7 +276,7 @@ export function useVoiceConversation() {
       if (!res.ok) throw new Error("Failed to delete conversation")
       setConversations(prev => prev.filter(c => c.id !== id))
       if (conversationId === id) {
-        const remaining = getConversations().filter(c => c.id !== id)
+        const remaining = conversations.filter(c => c.id !== id)
         if (remaining.length > 0) {
           setConversationId(remaining[0].id)
         } else {
@@ -255,10 +287,7 @@ export function useVoiceConversation() {
       console.error("[Voice Assistant] Delete conversation error:", err)
       setError("Failed to delete conversation")
     }
-  }, [conversationId, handleNewConversation])
-
-  // Helper to get current conversations
-  const getConversations = useCallback(() => conversations, [conversations])
+  }, [conversationId, conversations, handleNewConversation])
 
   // Stop all operations
   const handleStop = useCallback(() => {
@@ -273,90 +302,30 @@ export function useVoiceConversation() {
     setSpeakingMessageId(null)
     speakQueueRef.current = []
     isSpeakingQueueRef.current = false
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current)
+      retryTimeoutRef.current = null
+    }
   }, [stopListening, cancel])
 
-  // Send text message
-  const handleSendText = useCallback(async (text?: string) => {
-    const messageText = text || ""
-    if (!messageText.trim() && !text) return
-
-    // Lazy create conversation if needed
-    let currentConvId = conversationId
-    if (!currentConvId) {
-      try {
-        currentConvId = await createConversation()
-        setConversationId(currentConvId)
-      } catch (err) {
-        setError("Failed to create conversation")
-        return
-      }
-    }
-
-    // Add user message immediately (optimistic)
-    const userMessage: Message = {
-      role: "user",
-      content: messageText.trim(),
-      timestamp: new Date().toISOString(),
-    }
-    setMessages(prev => [...prev, userMessage])
-
-    // Set processing state
-    setIsProcessing(true)
-    isProcessingRef.current = true
-    setError(null)
-
+  // Fetch health info for error banner - defined early to avoid hoisting issues
+  const fetchHealthInfo = useCallback(async () => {
     try {
-      abortControllerRef.current = new AbortController()
-
-      const res = await fetch(`/api/voice-assistant/conversations/${currentConvId}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: messageText.trim() }),
-        signal: abortControllerRef.current.signal,
-      })
-
-      const data = await res.json()
-
-      if (!res.ok) {
-        // Handle AI errors with specific codes
-        const errorMsg = data.error || `Failed to send message: ${res.status}`
-        setError(errorMsg)
-        // Remove optimistic user message on error
-        setMessages(prev => prev.slice(0, -1))
-        return
+      const res = await fetch("/api/voice-assistant/health")
+      if (res.ok) {
+        const data = await res.json()
+        setHealthInfo({
+          provider: data.provider,
+          model: data.model,
+          source: data.source,
+        })
       }
-
-      // Add assistant message
-      const assistantMessage: Message = {
-        role: "assistant",
-        content: data.response,
-        timestamp: new Date().toISOString(),
-      }
-      setMessages(prev => [...prev, assistantMessage])
-
-      // Speak the response if enabled
-      if (settings.speakReplies && data.response) {
-        await speakResponse(data.response)
-      }
-
-      // Auto-listen if hands-free mode
-      if (settings.handsFree) {
-        setTimeout(() => startListening(), 500)
-      }
-
-    } catch (err) {
-      if (err instanceof Error && err.name !== "AbortError") {
-        setError(err.message)
-        // Remove optimistic user message on error
-        setMessages(prev => prev.slice(0, -1))
-      }
-    } finally {
-      setIsProcessing(false)
-      isProcessingRef.current = false
+    } catch {
+      // Ignore health check errors
     }
-  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, startListening])
+  }, [])
 
-  // Speak response with sentence-level chunking
+  // Speak response with sentence-level chunking - defined early to avoid hoisting issues
   const speakResponse = useCallback(async (text: string) => {
     const cleanText = stripMarkdownForSpeech(text)
     const sentences = splitIntoSentences(cleanText)
@@ -394,6 +363,139 @@ export function useVoiceConversation() {
     await processQueue()
   }, [settings, voices, speak])
 
+  // Send text message with timeout and retry support
+  const handleSendText = useCallback(async (text?: string) => {
+    const messageText = text || ""
+    if (!messageText.trim() && !text) return
+
+    // Lazy create conversation if needed
+    let currentConvId = conversationId
+    if (!currentConvId) {
+      try {
+        currentConvId = await createConversation()
+        setConversationId(currentConvId)
+      } catch (err) {
+        setError("Failed to create conversation")
+        return
+      }
+    }
+
+    // Add user message immediately (optimistic) with retryable flag
+    const userMessage: VoiceMessage = {
+      role: "user",
+      content: messageText.trim(),
+      timestamp: new Date().toISOString(),
+      failed: false,
+      retryable: false,
+    }
+    setMessages(prev => [...prev, userMessage])
+
+    // Store for potential retry
+    pendingUserMessageRef.current = messageText.trim()
+
+    // Set processing state
+    setIsProcessing(true)
+    isProcessingRef.current = true
+    setError(null)
+    setErrorCode(null)
+    setErrorProvider(null)
+    setErrorModel(null)
+
+    try {
+      abortControllerRef.current = new AbortController()
+      const abortSignal = abortControllerRef.current.signal
+
+      // Add a 35s hard timeout on the client side
+      const timeoutMs = 35000
+      const timeoutId = setTimeout(() => {
+        abortControllerRef.current?.abort()
+      }, timeoutMs)
+
+      const res = await fetch(`/api/voice-assistant/conversations/${currentConvId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: messageText.trim() }),
+        signal: abortSignal,
+      })
+
+      clearTimeout(timeoutId)
+
+      const data = await res.json()
+
+      if (!res.ok) {
+        // Handle AI errors with specific codes
+        const errorMsg = data.error || `Failed to send message: ${res.status}`
+        const errorCode = data.code || 'UNKNOWN_ERROR'
+        const provider = data.provider || null
+        const model = data.model || null
+
+        setError(errorMsg)
+        setErrorCode(errorCode)
+        setErrorProvider(provider)
+        setErrorModel(model)
+
+        // Mark user message as failed and retryable
+        setMessages(prev => prev.map((m, i) => 
+          i === prev.length - 1 ? { ...m, failed: true, retryable: true } : m
+        ))
+
+        // Fetch health info for error banner
+        fetchHealthInfo()
+        return
+      }
+
+      // Add assistant message
+      const assistantMessage: VoiceMessage = {
+        role: "assistant",
+        content: data.response,
+        timestamp: new Date().toISOString(),
+        failed: false,
+        retryable: false,
+      }
+      setMessages(prev => [...prev, assistantMessage])
+
+      // Speak the response if enabled
+      if (settings.speakReplies && data.response) {
+        await speakResponse(data.response)
+      }
+
+      // Auto-listen if hands-free mode
+      if (settings.handsFree) {
+        setTimeout(() => startListening(), 500)
+      }
+
+    } catch (err) {
+      if (err instanceof Error && err.name !== "AbortError") {
+        setError(err.message)
+        setErrorCode('CLIENT_ERROR')
+        // Mark user message as failed and retryable
+        setMessages(prev => prev.map((m, i) => 
+          i === prev.length - 1 ? { ...m, failed: true, retryable: true } : m
+        ))
+        fetchHealthInfo()
+      } else if (err instanceof Error && err.name === "AbortError") {
+        setError("The AI took too long to respond. Please try again.")
+        setErrorCode('TIMEOUT')
+        // Mark user message as failed and retryable
+        setMessages(prev => prev.map((m, i) => 
+          i === prev.length - 1 ? { ...m, failed: true, retryable: true } : m
+        ))
+        fetchHealthInfo()
+      }
+    } finally {
+      setIsProcessing(false)
+      isProcessingRef.current = false
+    }
+  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, startListening, speakResponse, fetchHealthInfo])
+
+  // Retry the last failed message
+  const handleRetry = useCallback(async () => {
+    const lastUserMessage = [...messages].reverse().find(m => m.role === 'user' && m.failed && m.retryable)
+    if (lastUserMessage) {
+      await handleSendText(lastUserMessage.content)
+    }
+  }, [messages, handleSendText])
+
   // Speak a specific response (from message bubble)
   const handleSpeakResponse = useCallback(async (text: string) => {
     await speakResponse(text)
@@ -424,9 +526,13 @@ export function useVoiceConversation() {
   // Clear error
   const clearError = useCallback(() => {
     setError(null)
+    setErrorCode(null)
+    setErrorProvider(null)
+    setErrorModel(null)
+    setHealthInfo(null)
   }, [])
 
-  // Voice state for UI
+  // Voice state for UI - derived from actual React state, not refs
   const voiceState = (isListening ? "listening" : 
     isProcessing ? "thinking" : 
     isSpeaking ? "speaking" : 
@@ -442,6 +548,7 @@ export function useVoiceConversation() {
     conversations,
     voices,
     isVoiceSupported,
+    healthInfo,
     
     // State
     voiceState,
@@ -467,7 +574,14 @@ export function useVoiceConversation() {
     setSpeechPitch,
     voiceVolume: settings.voiceVolume,
     setVoiceVolume,
+    silenceMs: settings.silenceMs,
+    setSilenceMs,
+    maxEmptyRounds: settings.maxEmptyRounds,
+    setMaxEmptyRounds,
     error,
+    errorCode,
+    errorProvider,
+    errorModel,
     setError,
     isProcessing,
     streamingMessage: null,
@@ -501,6 +615,7 @@ export function useVoiceConversation() {
     handleSelectConversation,
     handleDeleteConversation,
     handleNewConversation,
+    handleRetry,
     setConversationId,
     setVoices,
   }

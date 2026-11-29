@@ -19,6 +19,7 @@ export function VoiceAssistant() {
     conversations,
     voices,
     isVoiceSupported,
+    healthInfo,
     
     // State
     voiceState,
@@ -36,7 +37,14 @@ export function VoiceAssistant() {
     setSpeechPitch,
     voiceVolume,
     setVoiceVolume,
+    silenceMs,
+    setSilenceMs,
+    maxEmptyRounds,
+    setMaxEmptyRounds,
     error,
+    errorCode,
+    errorProvider,
+    errorModel,
     setError,
     isProcessing,
     isSpeaking,
@@ -66,6 +74,7 @@ export function VoiceAssistant() {
     handleSelectConversation,
     handleDeleteConversation,
     handleNewConversation,
+    handleRetry,
     setConversationId,
   } = useVoiceConversation()
 
@@ -131,9 +140,14 @@ export function VoiceAssistant() {
       {(error || healthError) && (
         <ErrorBanner
           error={error || healthError}
+          errorCode={errorCode}
+          errorProvider={errorProvider}
+          errorModel={errorModel}
+          healthInfo={healthInfo}
           onDismiss={clearError}
-          onRetry={handleVoiceInput}
+          onRetry={handleRetry}
           onOpenSettings={() => setShowSettings(true)}
+          onOpenAISettings={() => window.open('/dashboard/ai-settings', '_blank')}
         />
       )}
 
@@ -156,6 +170,10 @@ export function VoiceAssistant() {
         setSpeechPitch={setSpeechPitch}
         voiceVolume={voiceVolume}
         setVoiceVolume={setVoiceVolume}
+        silenceMs={silenceMs}
+        setSilenceMs={setSilenceMs}
+        maxEmptyRounds={maxEmptyRounds}
+        setMaxEmptyRounds={setMaxEmptyRounds}
       />
 
       {/* History Sheet */}

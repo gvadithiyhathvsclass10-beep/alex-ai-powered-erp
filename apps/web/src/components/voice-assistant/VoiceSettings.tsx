@@ -27,6 +27,10 @@ interface VoiceSettingsProps {
   setSpeechPitch: (pitch: number) => void
   voiceVolume: number
   setVoiceVolume: (volume: number) => void
+  silenceMs: number
+  setSilenceMs: (ms: number) => void
+  maxEmptyRounds: number
+  setMaxEmptyRounds: (rounds: number) => void
 }
 
 export function VoiceSettings({
@@ -47,6 +51,10 @@ export function VoiceSettings({
   setSpeechPitch,
   voiceVolume,
   setVoiceVolume,
+  silenceMs,
+  setSilenceMs,
+  maxEmptyRounds,
+  setMaxEmptyRounds,
 }: VoiceSettingsProps) {
   const [isMounted, setIsMounted] = useState(false)
 
@@ -207,6 +215,45 @@ export function VoiceSettings({
               step={0.1}
               className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer mt-2"
             />
+          </div>
+
+          <Separator />
+
+          {/* Hands-free Settings */}
+          <div>
+            <Label className="flex items-center gap-2 text-sm font-medium">
+              <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
+              Silence Timeout: {silenceMs}ms
+            </Label>
+            <input
+              type="range"
+              value={silenceMs}
+              onChange={(e) => setSilenceMs(parseInt(e.target.value, 10))}
+              min={500}
+              max={5000}
+              step={100}
+              className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer mt-2"
+            />
+            <p className="text-xs text-muted-foreground mt-1">Time to wait after speech stops before auto-sending</p>
+          </div>
+
+          <Separator />
+
+          <div>
+            <Label className="flex items-center gap-2 text-sm font-medium">
+              <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
+              Max Empty Rounds: {maxEmptyRounds}
+            </Label>
+            <input
+              type="range"
+              value={maxEmptyRounds}
+              onChange={(e) => setMaxEmptyRounds(parseInt(e.target.value, 10))}
+              min={1}
+              max={5}
+              step={1}
+              className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer mt-2"
+            />
+            <p className="text-xs text-muted-foreground mt-1">Number of no-speech detections before pausing session</p>
           </div>
 
           <Separator />
