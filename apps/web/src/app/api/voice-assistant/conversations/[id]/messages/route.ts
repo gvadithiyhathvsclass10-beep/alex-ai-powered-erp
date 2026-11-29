@@ -1,7 +1,16 @@
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { generateText } from '@/lib/ai/service'
 import { NextResponse } from 'next/server'
-import { getUserChatProvider } from '@/lib/rag/generation'
+import { formatAIServiceErrorResponse } from '@/lib/ai/service'
+
+export const dynamic = 'force-dynamic'
+
+// Voice-specific system prompt for conversational AI
+const VOICE_SYSTEM_PROMPT = `You are ALEX, a personal AI academic mentor in a spoken conversation.
+Reply in 1-4 short natural sentences. No markdown, bullets, tables, code fences or emojis unless the user explicitly asks for text/code.
+Speak naturally as if talking to a student. Be concise but helpful.
+If asked for code or details, you may provide them but keep the spoken version brief.`
 
 export async function POST(
   request: Request,
@@ -17,6 +26,11 @@ export async function POST(
       return NextResponse.json({ error: 'Message text is required' }, { status: 400 })
     }
 
+    // Validate text length
+    if (text.length > 2000) {
+      return NextResponse.json({ error: 'Message too long (max 2000 characters)' }, { status: 400 })
+    }
+
     // Verify conversation belongs to user
     const conversation = await prisma.conversation.findFirst({
       where: { id, userId: user.id }
@@ -26,68 +40,72 @@ export async function POST(
       return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
     }
 
-    // Save user message
-    await prisma.message.create({
-      data: {
-        conversationId: id,
-        senderId: user.id,
-        role: 'user',
-        content: text.trim()
-      }
-    })
-
-    // Get AI response
-    const chatProvider = await getUserChatProvider(user.id)
-
-    // Get conversation history for context
+    // Load conversation history (last 20 messages)
     const history = await prisma.message.findMany({
       where: { conversationId: id },
       orderBy: { createdAt: 'asc' },
       take: 20
     })
 
-    const historyMessages = history.slice(0, -1).map(m => ({
+    // Build history messages for the AI (exclude the current user message which we'll add as prompt)
+    const historyMessages = history.map(m => ({
       role: m.role as 'user' | 'assistant',
       content: m.content
     }))
 
-    // Build system prompt for academic assistant
-    const systemPrompt = `You are ALEX, a personal AI academic mentor for a student.
-Your role is to help with academic questions, explanations, study planning, and exam preparation.
+    // Generate AI response using generateText directly (not SharedServiceChatAdapter)
+    let result
+    try {
+      result = await generateText({
+        userId: user.id,
+        taskType: 'chat',
+        systemPrompt: VOICE_SYSTEM_PROMPT,
+        messages: historyMessages,
+        prompt: text.trim(),
+        temperature: 0.6,
+        maxTokens: 500,
+        timeoutMs: 45000,
+      })
+    } catch (aiError) {
+      // AI errors (config, auth, rate limit, timeout, network) -> return formatted error
+      const { status, body } = formatAIServiceErrorResponse(aiError)
+      console.error('[Voice Assistant] AI generation error:', aiError)
+      return NextResponse.json(body, { status })
+    }
 
-Guidelines:
-- Be clear, accurate, and concise
-- Use academic tone appropriate for students
-- Break down complex concepts step by step
-- Provide examples when helpful
-- Reference the student's academic context when relevant
-- If you don't know something, say so honestly
-- Encourage critical thinking and independent learning
+    // Save both messages in a transaction
+    await prisma.$transaction([
+      // User message
+      prisma.message.create({
+        data: {
+          conversationId: id,
+          senderId: user.id,
+          role: 'user',
+          content: text.trim()
+        }
+      }),
+      // Assistant message
+      prisma.message.create({
+        data: {
+          conversationId: id,
+          senderId: user.id,
+          role: 'assistant',
+          content: result.text
+        }
+      }),
+      // Update conversation timestamp
+      prisma.conversation.update({
+        where: { id },
+        data: { updatedAt: new Date() }
+      })
+    ])
 
-Current conversation context: The student is using voice input for a natural conversation.`
-
-    // Get AI response
-    const response = await chatProvider.generate({
-      query: text.trim(),
-      context: [],
-      systemPrompt,
-      history: historyMessages
-    })
-
-    // Save assistant response
-    await prisma.message.create({
-      data: {
-        conversationId: id,
-        senderId: user.id,
-        role: 'assistant',
-        content: response.answer
-      }
-    })
-
-    return NextResponse.json({ 
-      response: response.answer,
-      provider: response.provider,
-      model: response.model
+    return NextResponse.json({
+      response: result.text,
+      provider: result.provider,
+      model: result.model,
+      userMessageId: '', // Could return IDs if needed
+      assistantMessageId: ''
     })
   } catch (error) {
     if (error instanceof Error && error.message === 'Unauthorized') {
