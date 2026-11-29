@@ -5,70 +5,70 @@ import { useSpeechToText } from "./use-speech-to-text"
 import { useSpeechSynthesis } from "./use-speech-synthesis"
 import type { Message, Conversation } from "@/components/voice-assistant/types"
 
-const STORAGE_KEY = "alex-voice-conversations"
-const CURRENT_CONVERSATION_KEY = "alex-current-conversation"
-
-function generateId(): string {
-  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+interface VoiceSettings {
+  speakReplies: boolean
+  handsFree: boolean
+  selectedVoice: string | null
+  recognitionLanguage: string
+  speechRate: number
+  speechPitch: number
+  voiceVolume: number
 }
 
-function getStoredConversations(): Conversation[] {
-  if (typeof window === "undefined") return []
+const SETTINGS_STORAGE_KEY = "alex-voice-settings"
+
+function getDefaultSettings(): VoiceSettings {
+  return {
+    speakReplies: true,
+    handsFree: false,
+    selectedVoice: null,
+    recognitionLanguage: "en-US",
+    speechRate: 1,
+    speechPitch: 1,
+    voiceVolume: 1,
+  }
+}
+
+function loadSettings(): VoiceSettings {
+  if (typeof window === "undefined") return getDefaultSettings()
   try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    return stored ? JSON.parse(stored) : []
+    const stored = localStorage.getItem(SETTINGS_STORAGE_KEY)
+    return stored ? { ...getDefaultSettings(), ...JSON.parse(stored) } : getDefaultSettings()
   } catch {
-    return []
+    return getDefaultSettings()
   }
 }
 
-function saveConversations(conversations: Conversation[]): void {
+function saveSettings(settings: VoiceSettings): void {
   if (typeof window === "undefined") return
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations))
-}
-
-function getStoredCurrentConversation(): string | null {
-  if (typeof window === "undefined") return null
-  return localStorage.getItem(CURRENT_CONVERSATION_KEY)
-}
-
-function setStoredCurrentConversation(id: string | null): void {
-  if (typeof window === "undefined") return
-  if (id) {
-    localStorage.setItem(CURRENT_CONVERSATION_KEY, id)
-  } else {
-    localStorage.removeItem(CURRENT_CONVERSATION_KEY)
-  }
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+  } catch {}
 }
 
 export function useVoiceConversation() {
-  // Conversation state
-  const [conversationId, setConversationIdState] = useState<string | null>(null)
-  const [messages, setMessages] = useState<Message[]>([])
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  // Voice settings (persisted in localStorage)
+  const [settings, setSettings] = useState<VoiceSettings>(() => loadSettings())
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
 
-  // Voice settings
-  const [selectedVoice, setSelectedVoice] = useState<SpeechSynthesisVoice | null>(null)
-  const [inputMode, setInputMode] = useState<"voice" | "text">("voice")
-  const [showSettings, setShowSettings] = useState(false)
-  const [showHistory, setShowHistory] = useState(false)
-  const [speakReplies, setSpeakReplies] = useState(true)
-  const [handsFree, setHandsFree] = useState(false)
-  const [recognitionLanguage, setRecognitionLanguage] = useState("en-US")
-  const [speechRate, setSpeechRate] = useState(1)
-  const [speechPitch, setSpeechPitch] = useState(1)
-  const [voiceVolume, setVoiceVolume] = useState(1)
+  // Conversation state (server as source of truth)
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true)
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false)
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false)
-  const [streamingMessage, setStreamingMessage] = useState<string | null>(null)
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
 
   // Refs
-  const isProcessingRef = useRef(false)
   const abortControllerRef = useRef<AbortController | null>(null)
+  const isProcessingRef = useRef(false)
+  const speakQueueRef = useRef<string[]>([])
+  const isSpeakingQueueRef = useRef(false)
 
   // Speech recognition
   const {
@@ -84,7 +84,7 @@ export function useVoiceConversation() {
   } = useSpeechToText({
     continuous: false,
     interimResults: true,
-    language: recognitionLanguage,
+    language: settings.recognitionLanguage,
     autoStop: true,
     onError: (err) => setError(err),
   })
@@ -97,24 +97,6 @@ export function useVoiceConversation() {
     isSupported: isSpeechSynthesisSupported,
     error: synthesisError,
   } = useSpeechSynthesis()
-
-  // Load conversations on mount
-  useEffect(() => {
-    const stored = getStoredConversations()
-    setConversations(stored)
-    
-    const currentId = getStoredCurrentConversation()
-    if (currentId && stored.some(c => c.id === currentId)) {
-      setConversationIdState(currentId)
-      loadConversation(currentId)
-    } else if (stored.length > 0) {
-      // Create new conversation
-      handleNewConversation()
-    } else {
-      // Create initial conversation
-      handleNewConversation()
-    }
-  }, [])
 
   // Load voices
   useEffect(() => {
@@ -129,89 +111,156 @@ export function useVoiceConversation() {
     return () => { window.speechSynthesis.onvoiceschanged = null }
   }, [])
 
-  // Load a conversation
-  const loadConversation = useCallback((id: string) => {
-    const conv = conversations.find(c => c.id === id)
-    if (conv) {
-      // For now, we'll store messages in localStorage per conversation
+  // Load conversations on mount
+  useEffect(() => {
+    let mounted = true
+    const loadConversations = async () => {
       try {
-        const stored = localStorage.getItem(`alex-conversation-${id}`)
-        if (stored) {
-          setMessages(JSON.parse(stored))
-        } else {
-          setMessages([])
+        const res = await fetch("/api/voice-assistant/conversations")
+        if (!res.ok) throw new Error("Failed to load conversations")
+        const data = await res.json()
+        if (mounted) {
+          setConversations(data.conversations || [])
+          if (data.conversations?.length > 0) {
+            // Open the most recent conversation
+            setConversationId(data.conversations[0].id)
+          }
         }
-      } catch {
-        setMessages([])
+      } catch (err) {
+        console.error("[Voice Assistant] Failed to load conversations:", err)
+      } finally {
+        if (mounted) setIsLoadingConversations(false)
       }
     }
-  }, [conversations])
-
-  // Save messages for current conversation
-  useEffect(() => {
-    if (conversationId) {
-      localStorage.setItem(`alex-conversation-${conversationId}`, JSON.stringify(messages))
-      // Update conversation in list
-      setConversations(prev => prev.map(c => 
-        c.id === conversationId 
-          ? { ...c, updatedAt: new Date().toISOString(), messageCount: messages.length }
-          : c
-      ))
-    }
-  }, [messages, conversationId])
-
-  // Set conversation ID
-  const setConversationId = useCallback((id: string) => {
-    setConversationIdState(id)
-    setStoredCurrentConversation(id)
-    loadConversation(id)
-  }, [loadConversation])
-
-  // Create new conversation
-  const handleNewConversation = useCallback(() => {
-    const newId = generateId()
-    const newConversation: Conversation = {
-      id: newId,
-      title: "New Conversation",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      messageCount: 0,
-    }
-    setConversations(prev => [...prev, newConversation])
-    saveConversations([...getStoredConversations(), newConversation])
-    setConversationIdState(newId)
-    setStoredCurrentConversation(newId)
-    setMessages([])
-    setStreamingMessage(null)
-    setSpeakingMessageId(null)
-    setError(null)
+    loadConversations()
+    return () => { mounted = false }
   }, [])
 
-  // Delete conversation
-  const handleDeleteConversation = useCallback((id: string) => {
-    setConversations(prev => prev.filter(c => c.id !== id))
-    const stored = getStoredConversations().filter(c => c.id !== id)
-    saveConversations(stored)
-    localStorage.removeItem(`alex-conversation-${id}`)
-    
-    if (conversationId === id) {
-      const remaining = stored
-      if (remaining.length > 0) {
-        setConversationIdState(remaining[0].id)
-        setStoredCurrentConversation(remaining[0].id)
-        loadConversation(remaining[0].id)
-      } else {
-        handleNewConversation()
+  // Load messages when conversationId changes
+  useEffect(() => {
+    if (!conversationId) {
+      setMessages([])
+      return
+    }
+    let mounted = true
+    setIsLoadingMessages(true)
+    const loadMessages = async () => {
+      try {
+        const res = await fetch(`/api/voice-assistant/conversations/${conversationId}`)
+        if (!res.ok) throw new Error("Failed to load messages")
+        const data = await res.json()
+        if (mounted) {
+          setMessages((data.conversation?.messages || []).map((m: any) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            timestamp: m.timestamp,
+          })))
+        }
+      } catch (err) {
+        console.error("[Voice Assistant] Failed to load messages:", err)
+        if (mounted) setError("Failed to load conversation")
+      } finally {
+        if (mounted) setIsLoadingMessages(false)
       }
     }
-  }, [conversationId, loadConversation, handleNewConversation])
+    loadMessages()
+    return () => { mounted = false }
+  }, [conversationId])
+
+  // Persist settings
+  useEffect(() => {
+    saveSettings(settings)
+  }, [settings])
+
+  // Settings setters
+  const setSpeakReplies = useCallback((enabled: boolean) => {
+    setSettings(prev => ({ ...prev, speakReplies: enabled }))
+  }, [])
+  const setHandsFree = useCallback((enabled: boolean) => {
+    setSettings(prev => ({ ...prev, handsFree: enabled }))
+  }, [])
+  const setSelectedVoice = useCallback((voice: SpeechSynthesisVoice | null) => {
+    setSettings(prev => ({ ...prev, selectedVoice: voice?.name || null }))
+  }, [])
+  const setRecognitionLanguage = useCallback((lang: string) => {
+    setSettings(prev => ({ ...prev, recognitionLanguage: lang }))
+  }, [])
+  const setSpeechRate = useCallback((rate: number) => {
+    setSettings(prev => ({ ...prev, speechRate: rate }))
+  }, [])
+  const setSpeechPitch = useCallback((pitch: number) => {
+    setSettings(prev => ({ ...prev, speechPitch: pitch }))
+  }, [])
+  const setVoiceVolume = useCallback((volume: number) => {
+    setSettings(prev => ({ ...prev, voiceVolume: volume }))
+  }, [])
+
+  // Create new conversation (lazy - only when first message sent)
+  const createConversation = useCallback(async (): Promise<string> => {
+    try {
+      const res = await fetch("/api/voice-assistant/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Voice Assistant Chat" }),
+      })
+      if (!res.ok) throw new Error("Failed to create conversation")
+      const data = await res.json()
+      const newId = data.conversation?.id
+      if (newId) {
+        setConversations(prev => [data.conversation, ...prev])
+        return newId
+      }
+      throw new Error("No conversation ID returned")
+    } catch (err) {
+      console.error("[Voice Assistant] Create conversation error:", err)
+      throw err
+    }
+  }, [])
+
+  // Handle new conversation (clear local state, don't create on server yet)
+  const handleNewConversation = useCallback(() => {
+    setConversationId(null)
+    setMessages([])
+    setError(null)
+    setIsProcessing(false)
+    isProcessingRef.current = false
+    cancel()
+    stopListening()
+    resetTranscript()
+  }, [cancel, stopListening, resetTranscript])
 
   // Select conversation
   const handleSelectConversation = useCallback((id: string) => {
     setConversationId(id)
-  }, [setConversationId])
+  }, [])
 
-  // Stop all current operations
+  // Delete conversation
+  const handleDeleteConversation = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/voice-assistant/conversations/${id}`, {
+        method: "DELETE",
+      })
+      if (!res.ok) throw new Error("Failed to delete conversation")
+      setConversations(prev => prev.filter(c => c.id !== id))
+      if (conversationId === id) {
+        const remaining = getConversations().filter(c => c.id !== id)
+        if (remaining.length > 0) {
+          setConversationId(remaining[0].id)
+        } else {
+          handleNewConversation()
+        }
+      }
+    } catch (err) {
+      console.error("[Voice Assistant] Delete conversation error:", err)
+      setError("Failed to delete conversation")
+    }
+  }, [conversationId, handleNewConversation])
+
+  // Helper to get current conversations
+  const getConversations = useCallback(() => conversations, [conversations])
+
+  // Stop all operations
   const handleStop = useCallback(() => {
     stopListening()
     cancel()
@@ -220,8 +269,10 @@ export function useVoiceConversation() {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
     }
-    setStreamingMessage(null)
+    setIsSpeaking(false)
     setSpeakingMessageId(null)
+    speakQueueRef.current = []
+    isSpeakingQueueRef.current = false
   }, [stopListening, cancel])
 
   // Send text message
@@ -229,100 +280,132 @@ export function useVoiceConversation() {
     const messageText = text || ""
     if (!messageText.trim() && !text) return
 
-    // Add user message
+    // Lazy create conversation if needed
+    let currentConvId = conversationId
+    if (!currentConvId) {
+      try {
+        currentConvId = await createConversation()
+        setConversationId(currentConvId)
+      } catch (err) {
+        setError("Failed to create conversation")
+        return
+      }
+    }
+
+    // Add user message immediately (optimistic)
     const userMessage: Message = {
       role: "user",
-      content: messageText,
+      content: messageText.trim(),
       timestamp: new Date().toISOString(),
     }
     setMessages(prev => [...prev, userMessage])
 
-    // Reset input
-    // Note: The parent component manages inputText state
-
     // Set processing state
     setIsProcessing(true)
     isProcessingRef.current = true
+    setError(null)
 
     try {
-      // Call the streaming API
       abortControllerRef.current = new AbortController()
-      
-      const response = await fetch(`/api/voice-assistant/conversations/${conversationId}/messages/stream`, {
+
+      const res = await fetch(`/api/voice-assistant/conversations/${currentConvId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: messageText }),
+        body: JSON.stringify({ text: messageText.trim() }),
         signal: abortControllerRef.current.signal,
       })
 
-      if (!response.ok) {
-        throw new Error(`Failed to send message: ${response.status}`)
+      const data = await res.json()
+
+      if (!res.ok) {
+        // Handle AI errors with specific codes
+        const errorMsg = data.error || `Failed to send message: ${res.status}`
+        setError(errorMsg)
+        // Remove optimistic user message on error
+        setMessages(prev => prev.slice(0, -1))
+        return
       }
 
-      // Read streaming response
-      const reader = response.body?.getReader()
-      if (!reader) throw new Error("No response body")
-
-      let fullResponse = ""
-      const decoder = new TextDecoder()
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        const chunk = decoder.decode(value, { stream: true })
-        // Parse SSE format
-        const lines = chunk.split("\n")
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const data = line.slice(6)
-            if (data === "[DONE]") continue
-            try {
-              const parsed = JSON.parse(data)
-              if (parsed.content) {
-                fullResponse += parsed.content
-                setStreamingMessage(fullResponse)
-              }
-            } catch {}
-          }
-        }
-      }
-
-      // Add assistant message to history
+      // Add assistant message
       const assistantMessage: Message = {
         role: "assistant",
-        content: fullResponse,
+        content: data.response,
         timestamp: new Date().toISOString(),
       }
       setMessages(prev => [...prev, assistantMessage])
-      setStreamingMessage(null)
 
       // Speak the response if enabled
-      if (speakReplies && fullResponse) {
-        setSpeakingMessageId(assistantMessage.timestamp)
-        speak(fullResponse, {
-          voice: selectedVoice,
-          rate: speechRate,
-          pitch: speechPitch,
-          volume: voiceVolume,
-          onEnd: () => setSpeakingMessageId(null),
-        })
+      if (settings.speakReplies && data.response) {
+        await speakResponse(data.response)
       }
 
       // Auto-listen if hands-free mode
-      if (handsFree) {
+      if (settings.handsFree) {
         setTimeout(() => startListening(), 500)
       }
 
     } catch (err) {
       if (err instanceof Error && err.name !== "AbortError") {
         setError(err.message)
+        // Remove optimistic user message on error
+        setMessages(prev => prev.slice(0, -1))
       }
     } finally {
       setIsProcessing(false)
       isProcessingRef.current = false
     }
-  }, [conversationId, speakReplies, selectedVoice, speechRate, speechPitch, voiceVolume, handsFree, speak, startListening])
+  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, startListening])
+
+  // Speak response with sentence-level chunking
+  const speakResponse = useCallback(async (text: string) => {
+    const cleanText = stripMarkdownForSpeech(text)
+    const sentences = splitIntoSentences(cleanText)
+    
+    if (sentences.length === 0) return
+
+    setIsSpeaking(true)
+    speakQueueRef.current = sentences
+    isSpeakingQueueRef.current = true
+
+    const processQueue = async () => {
+      while (speakQueueRef.current.length > 0 && isSpeakingQueueRef.current) {
+        const sentence = speakQueueRef.current.shift()!
+        if (!sentence.trim()) continue
+
+        try {
+          await new Promise<void>((resolve, reject) => {
+            speak(sentence, {
+              voice: voices.find(v => v.name === settings.selectedVoice) || null,
+              rate: settings.speechRate,
+              pitch: settings.speechPitch,
+              volume: settings.voiceVolume,
+              onEnd: resolve,
+              onError: reject,
+            })
+          })
+        } catch {
+          // Continue with next sentence even if one fails
+        }
+      }
+      setIsSpeaking(false)
+      isSpeakingQueueRef.current = false
+    }
+
+    await processQueue()
+  }, [settings, voices, speak])
+
+  // Speak a specific response (from message bubble)
+  const handleSpeakResponse = useCallback(async (text: string) => {
+    await speakResponse(text)
+  }, [speakResponse])
+
+  // Stop speaking
+  const handleStopSpeaking = useCallback(() => {
+    cancel()
+    isSpeakingQueueRef.current = false
+    speakQueueRef.current = []
+    setIsSpeaking(false)
+  }, [cancel])
 
   // Handle voice input
   const handleVoiceInput = useCallback(() => {
@@ -338,34 +421,19 @@ export function useVoiceConversation() {
     }
   }, [isListening, transcript, handleSendText, stopListening, startListening, resetTranscript])
 
-  // Speak a specific response
-  const handleSpeakResponse = useCallback((text: string) => {
-    setSpeakingMessageId(text) // Using text as ID for now
-    speak(text, {
-      voice: selectedVoice,
-      rate: speechRate,
-      pitch: speechPitch,
-      volume: voiceVolume,
-      onEnd: () => setSpeakingMessageId(null),
-    })
-  }, [speak, selectedVoice, speechRate, speechPitch, voiceVolume])
-
-  // Stop speaking
-  const handleStopSpeaking = useCallback(() => {
-    cancel()
-    setSpeakingMessageId(null)
-  }, [cancel])
-
   // Clear error
   const clearError = useCallback(() => {
     setError(null)
   }, [])
 
-  // Voice state for the orb
+  // Voice state for UI
   const voiceState = (isListening ? "listening" : 
     isProcessing ? "thinking" : 
-    isSpeakingSynced ? "speaking" : 
+    isSpeaking ? "speaking" : 
     error ? "error" : "idle") as "idle" | "listening" | "thinking" | "speaking" | "error"
+
+  // Check if voice is supported
+  const isVoiceSupported = isSpeechRecognitionSupported && isSpeechSynthesisSupported
 
   return {
     // Data
@@ -373,36 +441,36 @@ export function useVoiceConversation() {
     messages,
     conversations,
     voices,
-    isVoiceSupported: isSpeechRecognitionSupported && isSpeechSynthesisSupported,
+    isVoiceSupported,
     
     // State
     voiceState,
-    inputText: "", // Managed by parent
-    setInputText: () => {}, // Managed by parent
-    selectedVoice,
+    inputText: "",
+    setInputText: () => {},
+    selectedVoice: voices.find(v => v.name === settings.selectedVoice) || null,
     setSelectedVoice,
-    inputMode,
-    setInputMode,
-    showSettings,
-    setShowSettings,
-    showHistory,
-    setShowHistory,
-    speakReplies,
+    inputMode: "voice" as const,
+    setInputMode: () => {},
+    showSettings: false,
+    setShowSettings: () => {},
+    showHistory: false,
+    setShowHistory: () => {},
+    speakReplies: settings.speakReplies,
     setSpeakReplies,
-    handsFree,
+    handsFree: settings.handsFree,
     setHandsFree,
-    recognitionLanguage,
+    recognitionLanguage: settings.recognitionLanguage,
     setRecognitionLanguage,
-    speechRate,
+    speechRate: settings.speechRate,
     setSpeechRate,
-    speechPitch,
+    speechPitch: settings.speechPitch,
     setSpeechPitch,
-    voiceVolume,
+    voiceVolume: settings.voiceVolume,
     setVoiceVolume,
     error,
     setError,
     isProcessing,
-    streamingMessage,
+    streamingMessage: null,
     speakingMessageId,
     isProcessingRef,
     
@@ -421,7 +489,7 @@ export function useVoiceConversation() {
     // Speech synthesis
     speak,
     cancel,
-    isSpeaking: isSpeakingSynced,
+    isSpeaking: isSpeaking,
     isSpeechSynthesisSupported,
     
     // Actions
@@ -437,3 +505,6 @@ export function useVoiceConversation() {
     setVoices,
   }
 }
+
+// Import speech helpers (they're pure functions, safe to import here)
+import { splitIntoSentences, stripMarkdownForSpeech } from "@/lib/voice/speech-helpers"
