@@ -1,0 +1,18 @@
+Fix production database migration failure for Important Questions
+
+Root cause: The DocumentStatus enum type was never created in the database, causing the first Important Questions migration (20251113000000_add_important_questions_tables) to fail with 'type "DocumentStatus" does not exist'. This prevented the study_material_jobs table from being created, which is required for persisting generated questions.
+
+Fixes:
+1. Modified 20251113000000_add_important_questions_tables/migration.sql to create the DocumentStatus enum type if not exists before creating tables that reference it
+2. Updated migration checksums in migration_lock.toml files for both migrations
+3. Fixed PL/pgSQL syntax in 20261114000000_repair_study_material_jobs/migration.sql:
+   - Removed invalid EXCEPTION WHEN OTHERS THEN NULL; syntax from ALTER TABLE ADD COLUMN IF NOT EXISTS statements (not needed since IF NOT EXISTS handles existing columns)
+   - Fixed foreign key DO blocks to use single EXCEPTION section with multiple WHEN clauses
+
+Verified:
+- Prisma schema validation passes
+- All 42 tests pass
+- Production build succeeds
+- Local database migration creates study_material_jobs table with correct columns, indexes, and foreign keys matching StudyMaterialJob schema
+
+The GitHub Actions workflow will run 'prisma migrate deploy' against NEON_DIRECT_URL during deployment, which will apply the corrected migrations to the production Neon database.
