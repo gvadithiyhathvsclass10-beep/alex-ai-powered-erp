@@ -2,31 +2,19 @@
 
 import { useEffect, useRef } from "react"
 import { cn } from "@/lib/utils"
-import { Mic, MicOff, Loader2, Volume2, X } from "lucide-react"
 
 interface VoiceOrbProps {
   state: "idle" | "listening" | "thinking" | "speaking" | "error"
   audioLevel: number
   onClick: () => void
-  onStop?: () => void
-  disabled?: boolean
-  error?: string
-  isSpeaking?: boolean
 }
 
-export function VoiceOrb({ 
-  state, 
-  audioLevel, 
-  onClick, 
-  onStop,
-  disabled = false,
-  error,
-  isSpeaking 
-}: VoiceOrbProps) {
+export function VoiceOrb({ state, audioLevel, onClick }: VoiceOrbProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number | null>(null)
+  const prefersReducedMotion = typeof window !== "undefined" && 
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-  // Draw audio visualization on canvas
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -56,11 +44,11 @@ export function VoiceOrb({
       const isError = state === "error"
 
       // Base pulse animation
-      const pulse = Math.sin(frame * 0.05) * 4
+      const pulse = prefersReducedMotion ? 0 : Math.sin(frame * 0.05) * 4
       const audioPulse = isListening ? audioLevel * 30 : 0
-      const speakingPulse = isSpeaking ? Math.sin(frame * 0.15) * 8 : 0
-      const thinkingPulse = isThinking ? Math.sin(frame * 0.1) * 4 : 0
-      const errorPulse = isError ? Math.sin(frame * 0.2) * 6 : 0
+      const speakingPulse = isSpeaking && !prefersReducedMotion ? Math.sin(frame * 0.15) * 8 : 0
+      const thinkingPulse = isThinking && !prefersReducedMotion ? Math.sin(frame * 0.1) * 4 : 0
+      const errorPulse = isError && !prefersReducedMotion ? Math.sin(frame * 0.2) * 6 : 0
 
       let radius = baseRadius + pulse
 
@@ -139,29 +127,33 @@ export function VoiceOrb({
       ctx.fillStyle = highlightGradient
       ctx.fill()
 
-      // State indicator icons
-      ctx.font = `${radius * 0.7}px system-ui`
+      // State indicator
+      ctx.font = `${radius * 0.6}px system-ui`
       ctx.textAlign = "center"
       ctx.textBaseline = "middle"
       ctx.fillStyle = "white"
       
       if (isListening) {
-        ctx.fillText("🎤", centerX, centerY + radius * 0.1)
+        ctx.fillText("●", centerX, centerY + radius * 0.05)
       } else if (isSpeaking) {
-        ctx.fillText("🔊", centerX, centerY + radius * 0.1)
+        ctx.fillText("▶", centerX, centerY + radius * 0.05)
       } else if (isThinking) {
-        ctx.fillText("⟳", centerX, centerY + radius * 0.1)
+        ctx.fillText("◐", centerX, centerY + radius * 0.05)
       } else if (isError) {
-        ctx.fillText("✕", centerX, centerY + radius * 0.1)
+        ctx.fillText("✕", centerX, centerY + radius * 0.05)
       } else {
-        ctx.fillText("🎙️", centerX, centerY + radius * 0.1)
+        ctx.fillText("○", centerX, centerY + radius * 0.05)
       }
 
       frame++
-      animationRef.current = requestAnimationFrame(draw)
+      if (!prefersReducedMotion) {
+        animationRef.current = requestAnimationFrame(draw)
+      }
     }
 
-    animationRef.current = requestAnimationFrame(draw)
+    if (!prefersReducedMotion) {
+      animationRef.current = requestAnimationFrame(draw)
+    }
 
     return () => {
       if (animationRef.current) {
@@ -172,76 +164,20 @@ export function VoiceOrb({
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation()
-    if (!disabled) onClick()
-  }
-
-  const handleStopClick = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    e.preventDefault()
-    onStop?.()
+    onClick()
   }
 
   return (
-    <div className="relative flex flex-col items-center justify-center">
-      <div className="relative group">
-        <canvas
-          ref={canvasRef}
-          width={140}
-          height={140}
-          className={cn("w-36 h-36 transition-transform duration-200 hover:scale-105", disabled && "cursor-not-allowed")}
-          onClick={handleClick}
-          aria-label={state === "listening" ? "Stop listening" : state === "speaking" ? "Stop speaking" : "Start voice input"}
-          aria-disabled={disabled}
-        />
-        
-        {/* Status badge */}
-        <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-background/90 backdrop-blur border border-border/50 text-foreground/70 whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-          {state === "listening" && <span className="flex items-center gap-1 text-green-600"><span className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" /> Listening</span>}
-          {state === "thinking" && <span className="flex items-center gap-1 text-orange-600"><span className="h-3 w-3 animate-spin border-2 border-orange-500 border-t-transparent rounded-full" /> Thinking</span>}
-          {state === "speaking" && <span className="flex items-center gap-1 text-blue-600">🔊 Speaking</span>}
-          {state === "error" && <span className="flex items-center gap-1 text-red-600">Error</span>}
-          {state === "idle" && <span className="text-muted-foreground">Tap to speak</span>}
-        </div>
-
-        {/* Error banner */}
-        {error && (
-          <div className="absolute bottom-[-60px] left-1/2 -translate-x-1/2 w-64 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 text-xs text-center animate-in slide-in-from-top-2 duration-200">
-            <div className="flex items-center justify-center gap-1">
-              <span>⚠️</span>
-              <span>{error}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Stop button when speaking */}
-        {(state === "speaking" || state === "thinking") && !disabled && (
-          <button
-            onClick={handleStopClick}
-            className="absolute bottom-[-50px] left-1/2 -translate-x-1/2 p-2 rounded-full bg-red-500/10 border border-red-500/30 text-red-600 hover:bg-red-500/20 transition-colors"
-            aria-label="Stop"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-      
-      {/* Status chip */}
-      <div className="mt-4 flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-background/80 backdrop-blur border border-border/50 text-foreground/70">
-        <span className={cn(
-          "h-2 w-2 rounded-full",
-          state === "listening" && "bg-green-500 animate-pulse",
-          state === "speaking" && "bg-blue-500 animate-pulse",
-          state === "thinking" && "bg-orange-500 animate-pulse",
-          state === "error" && "bg-red-500",
-          state === "idle" && "bg-muted-foreground/50"
-        )} />
-        <span className="capitalize">{state}</span>
-        {state === "listening" && (
-          <span className="text-xs text-muted-foreground font-mono">
-            {Math.round(audioLevel * 100)}%
-          </span>
-        )}
-      </div>
-    </div>
+    <canvas
+      ref={canvasRef}
+      width={120}
+      height={120}
+      className={cn("w-30 h-30 cursor-pointer transition-transform duration-200 hover:scale-105")}
+      onClick={handleClick}
+      aria-label={state === "listening" ? "Stop listening" : state === "speaking" ? "Stop speaking" : "Start voice input"}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick() }}}
+    />
   )
 }
