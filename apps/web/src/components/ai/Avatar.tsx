@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { usePathname } from "next/navigation"
 import { motion, AnimatePresence } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { X, Mic, Volume2, VolumeX, ChevronDown, Sparkles, Brain, Send, Maximize2, Home, FileText, BookOpen, Calendar, Bot, MessageSquare, RefreshCw, Trash2, Copy, Download, Settings } from "lucide-react"
@@ -123,14 +122,8 @@ export function AIAvatar({
   documentIds,
   pageContext,
 }: AIAvatarProps) {
-  const pathname = usePathname()
-
-  // The panel is bound to the pathname it was opened on, so navigation closes
-  // it without an effect that writes state (React 19 cascading-render rule).
-  const [openAtPath, setOpenAtPath] = React.useState<string | null>(null)
-  const [minimizedAtPath, setMinimizedAtPath] = React.useState<string | null>(null)
-  const isOpen = openAtPath === pathname
-  const isMinimized = minimizedAtPath === pathname
+  const [isOpen, setIsOpen] = React.useState(false)
+  const [isMinimized, setIsMinimized] = React.useState(false)
   const [isListening, setIsListening] = React.useState(false)
   const [isSpeaking, setIsSpeaking] = React.useState(false)
   const [avatarStyle, setAvatarStyle] = React.useState<"bot" | "cat" | "robot" | "orb">("bot")
@@ -174,16 +167,6 @@ export function AIAvatar({
     return () => window.removeEventListener("resize", checkMobile)
   }, [])
 
-  // A full-screen mobile assistant owns the viewport; lock page scrolling.
-  React.useEffect(() => {
-    if (!isOpen || !isMobile) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-    return () => {
-      document.body.style.overflow = previous
-    }
-  }, [isOpen, isMobile])
-
   // Save conversation to localStorage
   React.useEffect(() => {
     if (conversationId) {
@@ -206,14 +189,10 @@ export function AIAvatar({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [messages])
 
-  const toggleOpen = () =>
-    setOpenAtPath((current) => (current === pathname ? null : pathname))
-  const minimize = () => setMinimizedAtPath(pathname)
-  const maximize = () => setMinimizedAtPath(null)
-  const close = () => {
-    setOpenAtPath(null)
-    setMinimizedAtPath(null)
-  }
+  const toggleOpen = () => setIsOpen(!isOpen)
+  const minimize = () => setIsMinimized(true)
+  const maximize = () => setIsMinimized(false)
+  const close = () => { setIsOpen(false); setIsMinimized(false) }
 
   const getCurrentAvatar = React.useCallback(() => avatarComponents[avatarStyle], [avatarStyle])
 
@@ -314,7 +293,7 @@ export function AIAvatar({
     setIsSpeaking(false)
   }
 
-  const startListening = async () => {
+  const startListening = () => {
     const win = window as Window & {
       SpeechRecognition?: { new(): SpeechRecognition };
       webkitSpeechRecognition?: { new(): SpeechRecognition };
@@ -326,107 +305,44 @@ export function AIAvatar({
 
     const SpeechRecognition = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!SpeechRecognition) return
+    const recognition = new SpeechRecognition()
+    recognition.continuous = false
+    recognition.interimResults = true
+    recognition.lang = "en-US"
+
+    recognition.onstart = () => setIsListening(true)
+    recognition.onend = () => setIsListening(false)
+
+    recognition.onresult = (event: SpeechRecognitionEvent) => {
+      const transcript = Array.from(event.results)
+        .map((result: SpeechRecognitionResult) => result[0].transcript)
+        .join("")
+
+      const lastResult = event.results[event.results.length - 1]
+      if (lastResult?.isFinal && transcript.trim()) {
+        handleSendMessage(transcript.trim())
+      }
+    }
+
+    recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+      setIsListening(false)
+      const messages: Record<string, string> = {
+        'not-allowed': 'Microphone permission was denied. Allow microphone access in your browser settings and try again.',
+        'service-not-allowed': 'The browser speech service is blocked. Check browser permissions or try a supported browser.',
+        'audio-capture': 'No usable microphone was found. Check your microphone connection and system permissions.',
+        network: 'Speech recognition could not reach the browser speech service. Check your connection and try again.',
+        'no-speech': 'No speech was detected. Try speaking closer to the microphone.',
+      }
+      toast({ title: "Voice error", description: messages[event.error] || `Speech recognition failed (${event.error}).`, variant: "destructive" })
+    }
 
     try {
-      // Request microphone permission directly - this is the most reliable approach
-      // navigator.permissions.query is unreliable in many browsers
-      let stream: MediaStream
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ 
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          } 
-        })
-      } catch (mediaError) {
-        // Handle specific getUserMedia errors
-        let message = 'Could not access microphone.'
-        if (mediaError instanceof Error) {
-          if (mediaError.name === 'NotAllowedError' || mediaError.name === 'PermissionDeniedError') {
-            message = 'Microphone permission denied. Please allow microphone access in browser settings (click 🔒 lock icon in address bar → Microphone → Allow).'
-          } else if (mediaError.name === 'NotFoundError') {
-            message = 'No microphone found. Please connect a microphone and try again.'
-          } else if (mediaError.name === 'NotReadableError') {
-            message = 'Microphone is in use by another application. Close other apps using the microphone.'
-          } else if (mediaError.name === 'SecurityError') {
-            message = 'Security error: This page must be served over HTTPS (or localhost) for microphone access.'
-          } else {
-            message = mediaError.message
-          }
-        }
-        toast({ title: "Microphone error", description: message, variant: "destructive", duration: 10000 })
-        return
-      }
-      // Stop the stream tracks immediately - we just needed permission grant
-      stream.getTracks().forEach(track => track.stop())
-
-      const recognition = new SpeechRecognition()
-      recognition.continuous = true
-      recognition.interimResults = true
-      recognition.lang = "en-US"
-
-      let finalTranscript = ""
-
-      recognition.onstart = () => setIsListening(true)
-      recognition.onend = () => setIsListening(false)
-
-      recognition.onresult = (event: SpeechRecognitionEvent) => {
-        let interim = ""
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const result = event.results[i]
-          if (result.isFinal) {
-            finalTranscript += result[0].transcript
-          } else {
-            interim += result[0].transcript
-          }
-        }
-        
-        // Update input with interim results for visual feedback
-        if (interim) {
-          setInput(finalTranscript + interim)
-        }
-        
-        // Send final transcript when speech ends
-        const lastResult = event.results[event.results.length - 1]
-        if (lastResult?.isFinal && finalTranscript.trim()) {
-          handleSendMessage(finalTranscript.trim())
-          finalTranscript = ""
-          setInput("")
-        }
-      }
-
-      recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-        setIsListening(false)
-        const messages: Record<string, string> = {
-          'not-allowed': 'Microphone permission was denied. Please allow microphone access in browser settings (click 🔒 lock icon in address bar).',
-          'service-not-allowed': 'The browser speech service is blocked. Check browser permissions or try a supported browser.',
-          'audio-capture': 'No usable microphone was found. Check your microphone connection.',
-          network: 'Speech recognition could not reach the browser speech service. Check your connection.',
-          'no-speech': 'No speech was detected. Try speaking closer to the microphone.',
-          'aborted': 'Voice input was cancelled.',
-        }
-        // Don't show toast for 'no-speech' as it's common when user stops talking
-        if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          toast({ title: "Voice error", description: messages[event.error] || `Speech recognition failed (${event.error}).`, variant: "destructive" })
-        }
-      }
-
       recognition.start()
     } catch (error) {
       setIsListening(false)
-      let message = 'Could not start speech recognition. Check microphone permissions and ensure this page uses HTTPS.'
-      if (error instanceof Error) {
-        if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-          message = 'Microphone permission denied. Please allow microphone access in browser settings (click 🔒 lock icon in address bar).'
-        } else if (error.name === 'NotFoundError') {
-          message = 'No microphone found. Please connect a microphone and try again.'
-        } else if (error.name === 'NotReadableError') {
-          message = 'Microphone is in use by another application.'
-        } else if (error.name === 'SecurityError') {
-          message = 'Security error: This page must be served over HTTPS (or localhost) for microphone access.'
-        }
-      }
+      const message = error instanceof Error && error.name === 'NotAllowedError'
+        ? 'Microphone permission was denied. Allow microphone access and try again.'
+        : 'Could not start speech recognition. Check microphone permissions and ensure this page uses HTTPS.'
       toast({ title: "Voice error", description: message, variant: "destructive" })
     }
   }
@@ -436,7 +352,7 @@ export function AIAvatar({
       summarize: "Please summarize the content of the current page I'm viewing.",
       explain: "Please explain the main topic of the current page in simple terms.",
       notes: "Create structured study notes from the current page content.",
-      deadlines: "What are my upcoming deadlines?",
+      deadlines: "What are my upcoming deadlines and assignments?",
       clear: "",
     }
     
@@ -491,9 +407,9 @@ export function AIAvatar({
             getCurrentAvatar()
           )}
         </div>
-        <div className={cn("min-w-0 flex-1 max-w-[88%] sm:max-w-[85%]", message.role === "user" ? "text-right" : "text-left")}>
+        <div className={cn("flex-1 max-w-[85%]", message.role === "user" ? "text-right" : "text-left")}>
           <div className={cn(
-            "relative inline-block max-w-full break-words rounded-2xl px-4 py-2",
+            "inline-block rounded-2xl px-4 py-2 relative",
             message.role === "user" ? "bg-primary text-primary-foreground rounded-tr-none" : "bg-muted rounded-tl-none"
           )}>
             <MarkdownRenderer content={message.content} />
@@ -514,11 +430,12 @@ export function AIAvatar({
   // Responsive panel classes
   const isDesktop = !isMobile
   const panelClasses = cn(
-    "fixed z-50 flex flex-col overflow-hidden bg-card shadow-xl",
+    "fixed z-50 bg-card border rounded-2xl shadow-xl flex flex-col overflow-hidden",
     isDesktop
-      ? "bottom-6 right-6 max-h-[600px] w-96 rounded-2xl border"
-      : "inset-0 h-[100dvh] max-h-[100dvh] w-full rounded-none border-0",
-    isMinimized && "h-16 max-h-16"
+      ? "bottom-6 right-6 w-96 max-h-[600px]"
+      : "bottom-0 left-0 right-0 max-h-[85vh] rounded-t-2xl rounded-b-none",
+    isMinimized && isDesktop && "h-16 max-h-16",
+    isMinimized && isMobile && "h-16 max-h-16"
   )
 
   const panelAnimation = isMobile
@@ -526,14 +443,11 @@ export function AIAvatar({
     : { initial: { opacity: 0, scale: 0.95, y: 20 }, animate: { opacity: 1, scale: 1, y: 0 }, exit: { opacity: 0, scale: 0.95, y: 20 } }
 
   const fabClasses = cn(
-    "fixed z-40 rounded-full bg-primary p-3 text-primary-foreground shadow-lg",
-    "transition-all duration-300 hover:shadow-xl",
+    "fixed z-50 p-3 rounded-full bg-primary text-primary-foreground shadow-lg",
+    "hover:shadow-xl transition-all duration-300",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
     isOpen && "hidden",
-    // Sit above the fixed mobile bottom bar; keep clear of the home indicator.
-    isMobile
-      ? "bottom-[calc(var(--bottom-nav-height)+1rem)] right-4"
-      : "bottom-6 right-6"
+    isMobile ? "bottom-4 right-4" : "bottom-6 right-6"
   )
 
   // Get page context from URL
@@ -546,6 +460,8 @@ export function AIAvatar({
     '/dashboard/study-studio': 'Study Studio - flashcards, notes, mind maps, quizzes',
     '/dashboard/attendance': 'Attendance tracking and management',
     '/dashboard/assessments': 'Assessments and internal marks',
+    '/dashboard/assignments': 'Assignments management',
+    '/dashboard/projects': 'Project management and collaboration',
     '/dashboard/research': 'Research Lab - notebooks, sources, notes',
     '/dashboard/planner': 'Smart Planner - calendar, tasks, events',
     '/dashboard/subjects': 'Subject enrollment and resources',
@@ -575,30 +491,27 @@ export function AIAvatar({
           </TooltipTrigger>
         </Tooltip>
 
-        {isOpen && isMobile && !isMinimized && (
-          <button
-            type="button"
-            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]"
-            onClick={close}
-            aria-label="Close AI Assistant"
-          />
-        )}
-
         {isOpen && (
           <AnimatePresence>
             <motion.div
               ref={panelRef}
               {...panelAnimation}
-              transition={{ duration: isMobile ? 0.25 : 0.2, ease: "easeOut" }}
+              transition={{ duration: isMobile ? 0.3 : 0.2, ease: "easeOut" }}
               className={panelClasses}
-              role="dialog"
-              aria-modal={isMobile || undefined}
-              aria-label="ALEX AI Assistant"
             >
+              {/* Backdrop on mobile */}
+              {isMobile && !isMinimized && (
+                <div
+                  className="fixed inset-0 bg-black/50 z-[-1] lg:hidden"
+                  onClick={close}
+                  aria-hidden="true"
+                />
+              )}
+
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="flex shrink-0 items-center justify-between border-b bg-primary/5 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4"
+                className="flex items-center justify-between p-4 border-b bg-primary/5"
               >
                 <div className="flex items-center gap-3 flex-1 min-w-0">
                   <div className="relative flex-shrink-0">
@@ -623,7 +536,7 @@ export function AIAvatar({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="hidden h-9 w-9 sm:inline-flex"
+                        className="h-8 w-8"
                         onClick={() => {
                           const styles = ["bot", "cat", "robot", "orb"] as const
                           const idx = styles.indexOf(avatarStyle)
@@ -683,7 +596,7 @@ export function AIAvatar({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="hidden h-9 w-9 sm:inline-flex"
+                        className="h-8 w-8"
                         onClick={isMinimized ? maximize : minimize}
                         aria-label={isMinimized ? "Maximize" : "Minimize"}
                       >
@@ -718,13 +631,13 @@ export function AIAvatar({
                     exit={{ opacity: 0, height: 0 }}
                     className="flex-1 flex flex-col min-h-0"
                   >
-                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
+                    <div className="flex-1 p-4 overflow-y-auto">
                       <div className="space-y-4">
                         {messages.length === 0 ? (
                           <div className="text-center py-8 text-muted-foreground">
                             <Brain className="mx-auto h-12 w-12 text-muted-foreground/50" />
                             <p className="text-sm">How can I help you today?</p>
-                            <p className="text-xs mt-1">Ask about your documents or studies</p>
+                            <p className="text-xs mt-1">Ask about your documents, assignments, or studies</p>
                             <div className="mt-4 flex flex-wrap justify-center gap-2">
                               {quickActions.slice(0, 4).map(action => (
                                 <Button
@@ -751,7 +664,7 @@ export function AIAvatar({
 
                     {/* Input area */}
                     <Separator />
-                    <form onSubmit={handleSubmit} className="shrink-0 space-y-2 border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4">
+                    <form onSubmit={handleSubmit} className="p-4 space-y-2">
                       <div className="flex gap-2">
                         <Textarea
                           placeholder="Ask a question..."
