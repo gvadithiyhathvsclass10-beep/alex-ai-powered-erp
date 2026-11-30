@@ -484,7 +484,7 @@ export default function AssistantPage() {
         leftPanelOpen ? "lg:ml-80" : "lg:ml-16"
       )}>
         {/* Top Bar with Provider Selector */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-background/80 px-3 py-2 backdrop-blur sm:h-14 sm:flex-nowrap sm:px-6 sm:py-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-background/80 px-3 py-2 backdrop-blur sm:h-14 sm:flex-nowrap sm:px-6 sm:py-0 glass-panel">
           <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" onClick={() => setLeftPanelOpen(true)} aria-label="Open navigation"><MessageSquare className="h-5 w-5" /></Button>
 
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -499,7 +499,7 @@ export default function AssistantPage() {
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
               <Label htmlFor="provider-select" className="hidden text-xs text-muted-foreground sm:block">Model</Label>
               <Select value={selectedProviderId || activeProvider?.id || ""} onValueChange={handleProviderChange}>
-                <SelectTrigger id="provider-select" className="h-9 min-w-0 flex-1 input-futuristic sm:w-[200px] sm:flex-none">
+                <SelectTrigger id="provider-select" className="h-9 min-w-0 flex-1 panel sm:w-[200px] sm:flex-none">
                   <SelectValue placeholder="Select provider" />
                 </SelectTrigger>
                 <SelectContent>
@@ -524,7 +524,14 @@ export default function AssistantPage() {
             </div>
 
             {/* Connection Status */}
-            <div className="hidden items-center gap-2 rounded-full border border-border/50 bg-secondary px-3 py-1.5 md:flex">
+            <div className="hidden items-center gap-2 rounded-full border border-border/50 px-3 py-1.5 md:flex panel" style={{
+              backgroundColor: activeProvider?.isActive 
+                ? "color-mix(in srgb, var(--neon-green) 12%, transparent)"
+                : "color-mix(in srgb, var(--muted) 50%, transparent)",
+              borderColor: activeProvider?.isActive 
+                ? "color-mix(in srgb, var(--neon-green) 40%, transparent)"
+                : "var(--border)",
+            }}>
               <div className={cn(
                 "flex h-2 w-2 rounded-full",
                 activeProvider?.isActive ? "bg-neon-green" : "bg-muted-foreground"
@@ -538,7 +545,7 @@ export default function AssistantPage() {
             <Button
               variant={useDocuments ? "default" : "outline"}
               size="sm"
-              className="shrink-0 gap-1"
+              className="shrink-0 gap-1 panel"
               onClick={() => setUseDocuments(!useDocuments)}
               aria-label={useDocuments ? "Disable document context" : "Enable document context"}
             >
@@ -551,7 +558,7 @@ export default function AssistantPage() {
               variant="ghost"
               size="icon"
               onClick={() => setRightPanelOpen(!rightPanelOpen)}
-              className="h-9 w-9 shrink-0 rounded-lg hover:bg-secondary"
+              className="h-9 w-9 shrink-0 rounded-lg panel"
               aria-label={rightPanelOpen ? "Hide utility panel" : "Show utility panel"}
             >
               {rightPanelOpen ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -836,7 +843,7 @@ function WelcomeScreen({ onNewConversation, isCreating, providers }: { onNewConv
   return (
     <ScrollArea className="flex-1 min-h-0">
       <div className="flex min-h-full items-start justify-center p-8 py-12">
-        <Card className="chat-welcome-card w-full max-w-2xl panel-hover animate-in">
+        <Card className="chat-welcome-card w-full max-w-2xl panel panel-hover animate-in">
           <CardContent className="pt-8 pb-6 px-6 sm:px-8">
             <div className="text-center">
               <div className="mx-auto mb-6 relative">
@@ -853,23 +860,23 @@ function WelcomeScreen({ onNewConversation, isCreating, providers }: { onNewConv
               </p>
 
               {/* Provider Status */}
-              <div className="flex items-center justify-center gap-4 mb-6 p-4 rounded-xl bg-secondary border border-border/50">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-center gap-3 mb-6 flex-wrap">
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full panel" style={{ borderColor: "color-mix(in srgb, var(--neon-green) 40%, transparent)", background: "color-mix(in srgb, var(--neon-green) 12%, transparent)" }}>
                   <div className="flex h-2 w-2 rounded-full bg-neon-green" />
                   <span className="text-sm font-medium text-foreground">Ready</span>
                 </div>
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <Brain className="h-4 w-4" />
+                <div className="panel" style={{ borderColor: "color-mix(in srgb, var(--neon-purple) 40%, transparent)", background: "color-mix(in srgb, var(--neon-purple) 12%, transparent)" }}>
+                  <Brain className="h-3.5 w-3.5" />
                   <span className="text-sm">RAG Active</span>
                 </div>
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <Zap className="h-4 w-4" />
+                <div className="panel" style={{ borderColor: "color-mix(in srgb, var(--neon-pink) 40%, transparent)", background: "color-mix(in srgb, var(--neon-pink) 12%, transparent)" }}>
+                  <Zap className="h-3.5 w-3.5" />
                   <span className="text-sm">Multi-Provider</span>
                 </div>
               </div>
 
               {activeProvider && (
-                <div className="mb-6 p-4 rounded-xl bg-secondary border border-border/50 text-left">
+                <div className="mb-6 p-4 rounded-xl panel panel-hover">
                   <p className="text-xs font-medium text-muted-foreground/70 uppercase tracking-wider mb-2">Active Provider</p>
                   <div className="flex items-center gap-2 text-sm">
                     <div className="p-2 rounded-lg bg-primary/10">
@@ -893,7 +900,11 @@ function WelcomeScreen({ onNewConversation, isCreating, providers }: { onNewConv
                     <button
                       key={i}
                       onClick={() => onNewConversation()}
-                      className="p-3 rounded-lg bg-secondary border border-border/50 hover:border-primary/30 hover:bg-surface-hover transition-all duration-200 text-left group"
+                      className="p-3 rounded-lg panel border border-border/50 hover:border-primary/30 hover:bg-surface-hover transition-all duration-200 text-left group relative overflow-hidden"
+                      style={{
+                        borderLeftColor: i % 4 === 0 ? "var(--neon-blue)" : i % 4 === 1 ? "var(--neon-purple)" : i % 4 === 2 ? "var(--neon-pink)" : "var(--neon-green)",
+                        borderLeftWidth: "3px",
+                      }}
                     >
                       <span className="text-sm text-foreground group-hover:text-primary transition-colors">{suggestion}</span>
                     </button>

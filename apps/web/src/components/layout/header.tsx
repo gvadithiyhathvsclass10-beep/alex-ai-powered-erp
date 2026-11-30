@@ -122,7 +122,7 @@ export function Header({ user, menuOpen = false, onMenuClick }: HeaderProps) {
                 size="icon"
                 onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
                 aria-label="Toggle theme"
-                className="h-10 w-10 shrink-0 rounded-xl transition-all duration-200 hover:border-border hover:bg-secondary"
+                className="h-10 w-10 shrink-0 rounded-xl panel"
               >
                 <span className="relative h-5 w-5">
                   <Sun className="h-5 w-5 rotate-0 scale-100 text-amber-400 transition-all duration-300 dark:-rotate-90 dark:scale-0" />
