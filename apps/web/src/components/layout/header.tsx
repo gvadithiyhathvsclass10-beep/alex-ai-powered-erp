@@ -57,7 +57,7 @@ export function Header({ user, menuOpen = false, onMenuClick }: HeaderProps) {
   }
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-border/50 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+    <header className="sticky top-0 z-30 w-full border-b border-border/50 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70 glass-panel">
       {/* Subtle top glow line */}
       <div className="h-0.5 bg-gradient-to-r from-transparent via-primary/30 to-transparent" />
 

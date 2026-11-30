@@ -81,6 +81,13 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
           className="app-shell min-h-[100dvh] bg-background"
           style={{ "--sidebar-width": sidebarCollapsed ? "4.5rem" : "16rem" } as React.CSSProperties}
         >
+          {/* Background blobs */}
+          <div className="app-background-blobs" aria-hidden="true">
+            <span style={{ width: 560, height: 560, left: -160, top: -140, background: '#3b6dff', opacity: 0.35 }} />
+            <span style={{ width: 520, height: 520, right: -140, top: 60, background: '#b368ff', opacity: 0.3 }} />
+            <span style={{ width: 480, height: 480, left: '30%', bottom: -220, background: '#ff6fae', opacity: 0.22 }} />
+          </div>
+
           {/* Mobile drawer backdrop */}
           {sidebarOpen && (
             <button
@@ -99,7 +106,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
             onClose={() => setSidebarOpen(false)}
           />
 
-          <div className="flex min-h-[100dvh] min-w-0 flex-col transition-[padding] duration-300 lg:pl-[var(--sidebar-width)]">
+          <div className="relative z-10 flex min-h-[100dvh] min-w-0 flex-col transition-[padding] duration-300 lg:pl-[var(--sidebar-width)]">
             <Header
               user={{
                 id: user?.id || '',

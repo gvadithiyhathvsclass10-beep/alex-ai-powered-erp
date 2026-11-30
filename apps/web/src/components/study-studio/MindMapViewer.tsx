@@ -270,7 +270,7 @@ function MindMapCanvas({
   return (
     <div 
       className="relative overflow-hidden bg-background"
-      style={{ width: "100%", height: "100%", minHeight: "500px" }}
+      style={{ width: "100%", height: "100%", minHeight: "min(500px, 70vh)", touchAction: "none" }}
     >
       <svg
         width="100%"
@@ -440,6 +440,56 @@ export const MindMapViewer = React.forwardRef<HTMLDivElement, MindMapViewerProps
   const handleMouseLeave = () => {
     setIsPanning(false)
   }
+
+  // Touch event handlers for pinch-to-zoom and pan on mobile
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 1) {
+      // Single finger - panning
+      setIsPanning(true)
+      setPanStart({ x: e.touches[0].clientX - offset.x, y: e.touches[0].clientY - offset.y })
+    } else if (e.touches.length === 2) {
+      // Two fingers - pinch zoom
+      setIsPanning(false)
+      const touch1 = e.touches[0]
+      const touch2 = e.touches[1]
+      const dx = touch1.clientX - touch2.clientX
+      const dy = touch1.clientY - touch2.clientY
+      const distance = Math.sqrt(dx * dx + dy * dy)
+      ;(window as any).__initialPinchDistance = distance
+      ;(window as any).__initialScale = scale
+    }
+  }
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 1 && isPanning) {
+      // Single finger pan
+      e.preventDefault()
+      setOffset({
+        x: e.touches[0].clientX - panStart.x,
+        y: e.touches[0].clientY - panStart.y
+      })
+    } else if (e.touches.length === 2) {
+      // Pinch zoom
+      e.preventDefault()
+      const touch1 = e.touches[0]
+      const touch2 = e.touches[1]
+      const dx = touch1.clientX - touch2.clientX
+      const dy = touch1.clientY - touch2.clientY
+      const distance = Math.sqrt(dx * dx + dy * dy)
+      const initialDistance = (window as any).__initialPinchDistance
+      const initialScale = (window as any).__initialScale
+      if (initialDistance && initialScale) {
+        const newScale = Math.max(0.3, Math.min(3, initialScale * (distance / initialDistance)))
+        setScale(newScale)
+      }
+    }
+  }
+
+  const handleTouchEnd = () => {
+    setIsPanning(false)
+    delete (window as any).__initialPinchDistance
+    delete (window as any).__initialScale
+  }
   
   const zoomIn = () => setScale(s => Math.min(3, s * 1.2))
   const zoomOut = () => setScale(s => Math.max(0.3, s / 1.2))
@@ -536,6 +586,9 @@ export const MindMapViewer = React.forwardRef<HTMLDivElement, MindMapViewerProps
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseLeave}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       onContextMenu={e => e.preventDefault()}
     >
       <div className="absolute inset-0">
@@ -549,7 +602,7 @@ export const MindMapViewer = React.forwardRef<HTMLDivElement, MindMapViewerProps
       </div>
       
       {showControls && (
-        <div className="absolute top-3 right-3 flex flex-col gap-2 z-10">
+        <div className="absolute top-3 right-3 flex flex-col sm:flex-row gap-2 z-10">
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>

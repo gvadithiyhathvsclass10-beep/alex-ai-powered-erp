@@ -33,9 +33,9 @@ function NavLink({
   const baseClasses =
     "group flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
   const activeClasses =
-    "bg-primary/15 border-l-2 border-primary text-primary shadow-[inset_0_0_20px_-5px_rgba(0,212,255,0.15)]"
+    "glass-nav-item active rounded-lg"
   const inactiveClasses =
-    "border-l-2 border-transparent text-muted-foreground hover:bg-secondary hover:text-foreground"
+    "glass-nav-item rounded-lg hover:bg-white/5"
 
   return (
     <Link
@@ -104,7 +104,7 @@ export function Sidebar({
     <aside
       id="app-sidebar"
       className={cn(
-        "fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[min(18rem,86vw)] flex-col border-r bg-sidebar transition-transform duration-300 ease-out",
+        "fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[min(18rem,86vw)] flex-col border-r bg-sidebar transition-transform duration-300 ease-out glass-panel",
         "lg:w-[var(--sidebar-width,16rem)] lg:translate-x-0 lg:visible lg:transition-[width]",
         mobileOpen ? "max-lg:visible translate-x-0 shadow-2xl" : "-translate-x-full max-lg:invisible",
         className

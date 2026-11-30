@@ -101,48 +101,46 @@
 }
 
 .dark {
-  /* === FUTURISTIC DARK THEME === */
-  --background: #04050a;
-  --foreground: #e8eaf6;
+  /* === APPLE-STYLE DARK GLASSMORPHISM THEME === */
+  --background: #07070c;
+  --foreground: #ffffff;
 
-  --card: #0a0c16;
-  --card-foreground: #e8eaf6;
-  --popover: #0a0c16;
-  --popover-foreground: #e8eaf6;
+  --card: rgba(255, 255, 255, 0.07);
+  --card-foreground: #ffffff;
+  --popover: rgba(255, 255, 255, 0.08);
+  --popover-foreground: #ffffff;
 
-  --primary: #00d4ff;
-  --primary-foreground: #04050a;
+  --primary: #5e9cff;
+  --primary-foreground: #0a0a12;
 
-  --secondary: #111424;
-  --secondary-foreground: #e8eaf6;
+  --secondary: rgba(255, 255, 255, 0.08);
+  --secondary-foreground: #ffffff;
 
-  --muted: #111424;
-  --muted-foreground: #7a82a8;
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: rgba(255, 255, 255, 0.55);
 
-  --accent: #a855f7;
+  --accent: #b368ff;
   --accent-foreground: #ffffff;
 
   --destructive: #f87171;
-  --destructive-foreground: #04050a;
+  --destructive-foreground: #0a0a12;
 
-  --border: #1e223a;
-  --input: #1e223a;
-  --ring: #00d4ff;
+  --border: rgba(255, 255, 255, 0.14);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: #5e9cff;
 
-  --sidebar: #020307;
-  --sidebar-foreground: #e8eaf6;
-  --sidebar-primary: #00d4ff;
-  --sidebar-primary-foreground: #04050a;
-  --sidebar-accent: #111424;
-  --sidebar-accent-foreground: #e8eaf6;
-  --sidebar-border: #1e223a;
-  --sidebar-ring: #00d4ff;
+  --sidebar: rgba(255, 255, 255, 0.06);
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #5e9cff;
+  --sidebar-primary-foreground: #0a0a12;
+  --sidebar-accent: rgba(255, 255, 255, 0.08);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.14);
+  --sidebar-ring: #5e9cff;
 
-  --surface-elevated: #0e1020;
-  --surface-hover: #14172c;
-  --glass-border: rgba(0, 212, 255, 0.15);
-  --glow-blue: rgba(0, 212, 255, 0.35);
-  --glow-purple: rgba(168, 85, 247, 0.35);
+  --accent-gradient: linear-gradient(135deg, #5e9cff, #b368ff);
+  --accent-gradient-warm: linear-gradient(135deg, #ff9bc6, #ff6fae);
+  --glass-blur: 24px;
 }
 
 /* ============================================================================
@@ -619,4 +617,57 @@
 .chat-welcome-card {
   max-width: 48rem;
   width: 100%;
+}
+
+/* ============================================================================
+   APPLE-STYLE DARK GLASSMORPHISM GLOBAL RULES
+   ============================================================================ */
+
+.dark .glass-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+.dark .glass-nav-item {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.dark .glass-nav-item[data-active="true"],
+.dark .glass-nav-item.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.gradient-text-accent {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.app-background-blobs {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-background-blobs span {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(70px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dark .glass-panel {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #0d0d14;
+  }
+  .app-background-blobs { display: none; }
 }

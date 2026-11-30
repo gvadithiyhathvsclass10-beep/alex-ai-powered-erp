@@ -1318,7 +1318,7 @@ export function StudyStudioContent({ initialTab }: StudyStudioContentProps) {
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-semibold">Flashcard Decks</h2>
             {selectedSourceDoc && (
-              <Button onClick={() => setSelectedDeck("new")} disabled={generateFlashcards.isPending}>
+              <Button onClick={() => setSelectedDeck("new")} disabled={generateFlashcards.isPending} variant="gradient">
                 <Plus className="mr-2 h-4 w-4" />
                 Generate Flashcards
               </Button>
@@ -1343,7 +1343,7 @@ export function StudyStudioContent({ initialTab }: StudyStudioContentProps) {
                         <Label>Number of Cards</Label>
                         <Input type="number" defaultValue="20" min="5" max="100" name="count" />
                       </div>
-                      <Button type="submit" disabled={generateFlashcards.isPending} onClick={(e) => { e.preventDefault(); generateFlashcards.mutate({ sourceDocId: selectedSourceDoc, count: 20 }) }}>
+                      <Button type="submit" disabled={generateFlashcards.isPending} onClick={(e) => { e.preventDefault(); generateFlashcards.mutate({ sourceDocId: selectedSourceDoc, count: 20 }) }} variant="gradient">
                         {generateFlashcards.isPending ? "Generating..." : "Generate Flashcards"}
                       </Button>
                     </>
@@ -1499,7 +1499,7 @@ export function StudyStudioContent({ initialTab }: StudyStudioContentProps) {
                   documents={documentsList}
                   className="w-full sm:w-80"
                 />
-                <Button onClick={generateMindMap} disabled={!selectedSourceDoc || generatingMindMap}>
+                <Button onClick={generateMindMap} disabled={!selectedSourceDoc || generatingMindMap} variant="gradient">
                   {generatingMindMap ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1604,7 +1604,7 @@ export function StudyStudioContent({ initialTab }: StudyStudioContentProps) {
                   documents={documentsList}
                   className="w-full sm:w-80"
                 />
-                <Button onClick={generateDiagram} disabled={!selectedSourceDoc || generatingDiagram}>
+                <Button onClick={generateDiagram} disabled={!selectedSourceDoc || generatingDiagram} variant="gradient">
                   {generatingDiagram ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1704,7 +1704,7 @@ export function StudyStudioContent({ initialTab }: StudyStudioContentProps) {
                   documents={documentsList}
                   className="w-full sm:w-80"
                 />
-                <Button onClick={generateQuiz} disabled={!selectedSourceDoc || generatingQuiz}>
+                <Button onClick={generateQuiz} disabled={!selectedSourceDoc || generatingQuiz} variant="gradient">
                   {generatingQuiz ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
