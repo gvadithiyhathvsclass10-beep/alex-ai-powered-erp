@@ -1,193 +1,45 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import * as React from "react"
 
-interface BlobConfig {
-  width: number
-  height: number
-  left?: number
-  right?: number
-  top?: number
-  bottom?: number
-  background: string
-  opacity: number
-  blur: number
-  animation: string
-  delay?: number
-}
-
-const blobConfigs: BlobConfig[] = [
-  { width: 550, height: 550, left: -180, top: -160, background: "var(--neon-blue)", opacity: 0.22, blur: 90, animation: "drift-1", delay: 0 },
-  { width: 520, height: 520, right: -160, top: 80, background: "var(--neon-purple)", opacity: 0.2, blur: 90, animation: "drift-2", delay: 2000 },
-  { width: 450, height: 450, left: 200, bottom: -240, background: "var(--neon-pink)", opacity: 0.18, blur: 90, animation: "drift-3", delay: 4000 },
-  { width: 550, height: 550, right: -220, bottom: -200, background: "var(--neon-blue)", opacity: 0.16, blur: 90, animation: "drift-4", delay: 6000 },
-  { width: 520, height: 520, left: 150, bottom: -200, background: "var(--neon-green)", opacity: 0.18, blur: 90, animation: "drift-3", delay: 8000 },
+const BLOBS = [
+  { color: "var(--neon-blue)",   size: 560, top: "-10%",  left: "-8%",  opacity: 0.26, anim: "lw-drift-a 20s ease-in-out infinite" },
+  { color: "var(--neon-purple)", size: 520, top: "5%",    left: "60%",  opacity: 0.24, anim: "lw-drift-b 26s ease-in-out infinite" },
+  { color: "var(--neon-pink)",   size: 480, top: "55%",   left: "70%",  opacity: 0.22, anim: "lw-drift-c 23s ease-in-out infinite" },
+  { color: "var(--neon-green)",  size: 420, top: "60%",   left: "5%",   opacity: 0.18, anim: "lw-drift-d 28s ease-in-out infinite" },
+  { color: "var(--neon-blue)",   size: 400, top: "25%",   left: "35%",  opacity: 0.16, anim: "lw-drift-e 24s ease-in-out infinite" },
 ]
 
 export function LiveWallpaper() {
-  const [reducedMotion, setReducedMotion] = useState(false)
-  const [isTouch, setIsTouch] = useState(false)
-  const [parallaxOffset, setParallaxOffset] = useState({ x: 0, y: 0 })
-  const targetOffset = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
-  const rafRef = useRef<number | null>(null)
-  const [scale, setScale] = useState(1)
-  const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const [isPanning, setIsPanning] = useState(false)
-  const panStart = useRef({ x: 0, y: 0 })
-
-  useEffect(() => {
-    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)")
-    setReducedMotion(motionQuery.matches)
-    const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
-    motionQuery.addEventListener?.("change", handler)
-    return () => motionQuery.removeEventListener?.("change", handler)
-  }, [])
-
-  useEffect(() => {
-    const touchQuery = window.matchMedia("(pointer: coarse)")
-    setIsTouch(touchQuery.matches)
-    const handler = (e: MediaQueryListEvent) => setIsTouch(e.matches)
-    touchQuery.addEventListener?.("change", handler)
-    return () => touchQuery.removeEventListener?.("change", handler)
-  }, [])
-
-  const handleMouseMove = (e: MouseEvent) => {
-    const centerX = window.innerWidth / 2
-    const centerY = window.innerHeight / 2
-    const deltaX = (e.clientX - centerX) / centerX
-    const deltaY = (e.clientY - centerY) / centerY
-    targetOffset.current = { x: deltaX * 15, y: deltaY * 15 }
-  }
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      setIsPanning(true)
-      panStart.current = { x: e.touches[0].clientX - offset.x, y: e.touches[0].clientY - offset.y }
-    } else if (e.touches.length === 2) {
-      setIsPanning(false)
-      const touch1 = e.touches[0]
-      const touch2 = e.touches[1]
-      const dx = touch1.clientX - touch2.clientX
-      const dy = touch1.clientY - touch2.clientY
-      const distance = Math.sqrt(dx * dx + dy * dy)
-      ;(window as any).__initialPinchDistance = distance
-      ;(window as any).__initialScale = scale
-    }
-  }
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (e.touches.length === 1 && isPanning) {
-      e.preventDefault()
-      setOffset({ x: e.touches[0].clientX - panStart.current.x, y: e.touches[0].clientY - panStart.current.y })
-    } else if (e.touches.length === 2) {
-      e.preventDefault()
-      const touch1 = e.touches[0]
-      const touch2 = e.touches[1]
-      const dx = touch1.clientX - touch2.clientX
-      const dy = touch1.clientY - touch2.clientY
-      const distance = Math.sqrt(dx * dx + dy * dy)
-      const initialDistance = (window as any).__initialPinchDistance
-      const initialScale = (window as any).__initialScale
-      if (initialDistance && initialScale) {
-        const newScale = Math.max(0.3, Math.min(3, initialScale * (distance / initialDistance)))
-        setScale(newScale)
-      }
-    }
-  }
-
-  const handleTouchEnd = () => {
-    setIsPanning(false)
-    delete (window as any).__initialPinchDistance
-    delete (window as any).__initialScale
-  }
-
-  const animate = () => {
-    setParallaxOffset((prev) => ({
-      x: prev.x + (targetOffset.current.x - prev.x) * 0.05,
-      y: prev.y + (targetOffset.current.y - prev.y) * 0.05,
-    }))
-    rafRef.current = requestAnimationFrame(animate)
-  }
-
-  useEffect(() => {
-    if (reducedMotion || isTouch) return
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const centerX = window.innerWidth / 2
-      const centerY = window.innerHeight / 2
-      const deltaX = (e.clientX - centerX) / centerX
-      const deltaY = (e.clientY - centerY) / centerY
-      targetOffset.current = { x: deltaX * 15, y: deltaY * 15 }
-    }
-
-    const animate = () => {
-      setParallaxOffset((prev) => ({
-        x: prev.x + (targetOffset.current.x - prev.x) * 0.05,
-        y: prev.y + (targetOffset.current.y - prev.y) * 0.05,
-      }))
-      rafRef.current = requestAnimationFrame(animate)
-    }
-
-    window.addEventListener("pointermove", handleMouseMove)
-    rafRef.current = requestAnimationFrame(animate)
-
-    return () => {
-      window.removeEventListener("pointermove", handleMouseMove)
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    }
-  }, [reducedMotion, isTouch])
-
-  if (reducedMotion) {
-    return (
-      <div className="app-background-blobs" aria-hidden="true" style={{ transform: "translate(" + parallaxOffset.x + "px, " + parallaxOffset.y + "px)" }}>
-        {blobConfigs.map((blob, index) => (
-          <span
-            key={index}
-            style={{
-              width: blob.width,
-              height: blob.height,
-              left: blob.left,
-              right: blob.right,
-              top: blob.top,
-              bottom: blob.bottom,
-              background: blob.background,
-              opacity: blob.opacity,
-              filter: "blur(" + blob.blur + "px)",
-            } as React.CSSProperties}
-          />
-        ))}
-      </div>
-    )
-  }
-
   return (
     <div
-      className="app-background-blobs"
       aria-hidden="true"
-      style={{ transform: "translate(" + parallaxOffset.x + "px, " + parallaxOffset.y + "px)" }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 0,
+        overflow: "hidden",
+        pointerEvents: "none",
+      }}
     >
-      {blobConfigs.map((blob, index) => {
-        const animationDuration = 18 + index * 4
-        const animationClass = "animate-[" + blob.animation + "_" + animationDuration + "s_ease-in-out_infinite]"
-        return (
-          <span
-            key={index}
-            className={animationClass}
-            style={{
-              width: blob.width,
-              height: blob.height,
-              left: blob.left,
-              right: blob.right,
-              top: blob.top,
-              bottom: blob.bottom,
-              background: blob.background,
-              opacity: blob.opacity,
-              filter: "blur(" + blob.blur + "px)",
-              animationDelay: (blob.delay ?? 0) + "ms",
-            } as React.CSSProperties}
-          />
-        )
-      })}
+      {BLOBS.map((b, i) => (
+        <span
+          key={i}
+          style={{
+            position: "absolute",
+            top: b.top,
+            left: b.left,
+            width: b.size,
+            height: b.size,
+            borderRadius: "9999px",
+            background: b.color,
+            opacity: b.opacity,
+            filter: "blur(90px)",
+            animation: b.anim,
+            willChange: "transform",
+          }}
+        />
+      ))}
     </div>
   )
 }
