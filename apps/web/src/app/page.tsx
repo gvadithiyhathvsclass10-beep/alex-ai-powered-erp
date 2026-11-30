@@ -271,7 +271,7 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="mt-8 border-t border-border/50 pt-8 text-center text-sm text-muted-foreground/60">
-            © 2024 ALEX. Built by G V Adithiyha and Harsha K.
+            © 2024 ALEX. Built by G V Adithiyha, Giridhar R and Harsha K.
           </div>
         </div>
       </footer>
