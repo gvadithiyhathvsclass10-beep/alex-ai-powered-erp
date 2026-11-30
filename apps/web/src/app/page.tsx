@@ -16,7 +16,6 @@ import {
   FileText,
   FlaskConical,
 } from "lucide-react"
-import { LiveWallpaper } from "@/components/landing/LiveWallpaper"
 
 const features = [
   {
@@ -61,9 +60,6 @@ const stats = [
 export default function LandingPage() {
   return (
     <div className="min-h-screen relative overflow-hidden">
-      {/* Live animated wallpaper */}
-      <LiveWallpaper />
-
       <header className="relative z-10 border-b border-border/50 bg-background/80 backdrop-blur">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">

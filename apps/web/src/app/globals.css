@@ -708,6 +708,12 @@
   .app-background-blobs { display: none; }
 }
 
+/* Live Wallpaper — CSS variables for tuning */
+:root {
+  --wp-speed: 1;
+  --wp-opacity: 1;
+}
+
 @keyframes lw-drift-a { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(70px,50px) scale(1.08); } }
 @keyframes lw-drift-b { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(-60px,70px) scale(1.05); } }
 @keyframes lw-drift-c { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(-50px,-60px) scale(1.1); } }

@@ -242,7 +242,7 @@ export default function AssistantPage() {
   const activeProvider = providers.find(p => p.isDefault) || providers[0]
 
   return (
-    <div className="flex h-[100dvh] min-h-0 bg-background overflow-hidden">
+    <div className="flex h-[100dvh] min-h-0 bg-transparent overflow-hidden">
       {/* Mobile drawer backdrop: keep the chat usable on narrow screens. */}
       {leftPanelOpen && (
         <button type="button" aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setLeftPanelOpen(false)} />
