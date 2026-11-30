@@ -638,7 +638,7 @@ export function ImportantQuestionsWorkspace({
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleFileDrop}
-            style={{ borderColor: dragActive ? 'hsl(var(--primary))' : 'hsl(var(--border))' }}
+            style={{ borderColor: dragActive ? 'var(--primary)' : 'var(--border)' }}
           >
             <CardContent className="pt-8 pb-8">
               <input

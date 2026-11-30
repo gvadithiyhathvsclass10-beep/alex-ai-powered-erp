@@ -126,7 +126,7 @@ export function VoiceInputButton({
                 className="w-1.5 rounded-t bg-primary/20 transition-all duration-75"
                 style={{
                   height: audioLevel > (i - 1) * 0.2 ? `${Math.max(8, audioLevel * 32)}px` : "8px",
-                  backgroundColor: audioLevel > i * 0.18 ? "hsl(var(--primary))" : "hsl(var(--primary) / 0.2)"
+                  backgroundColor: audioLevel > i * 0.18 ? "var(--primary)" : "color-mix(in srgb, var(--primary) 20%, transparent)"
                 }}
               />
             ))}

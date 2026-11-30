@@ -47,13 +47,13 @@ interface MindMapViewerProps {
 const NODE_WIDTH = 180
 const NODE_HEIGHT = 56
 const NODE_RADIUS = 10
-const EDGE_COLOR = "hsl(var(--primary))"
-const NODE_BG = "hsl(var(--card))"
-const NODE_BORDER = "hsl(var(--primary))"
-const NODE_TEXT = "hsl(var(--card-foreground))"
-const CENTRAL_NODE_BG = "hsl(var(--primary))"
-const CENTRAL_NODE_BORDER = "hsl(var(--primary))"
-const CENTRAL_NODE_TEXT = "hsl(var(--primary-foreground))"
+const EDGE_COLOR = "var(--primary)"
+const NODE_BG = "var(--card)"
+const NODE_BORDER = "var(--primary)"
+const NODE_TEXT = "var(--card-foreground)"
+const CENTRAL_NODE_BG = "var(--primary)"
+const CENTRAL_NODE_BORDER = "var(--primary)"
+const CENTRAL_NODE_TEXT = "var(--primary-foreground)"
 
 function getCentralNode(nodes: MindMapNode[], edges: MindMapEdge[]): MindMapNode | null {
   if (nodes.length === 0) return null
@@ -354,7 +354,7 @@ function MindMapCanvas({
                   rx={NODE_RADIUS}
                   ry={NODE_RADIUS}
                   fill={isCentral ? CENTRAL_NODE_BG : NODE_BG}
-                  stroke={isSelected ? "hsl(var(--ring))" : (isCentral ? CENTRAL_NODE_BORDER : NODE_BORDER)}
+                  stroke={isSelected ? "var(--ring)" : (isCentral ? CENTRAL_NODE_BORDER : NODE_BORDER)}
                   strokeWidth={isSelected ? 3 : (isCentral ? 2 : 1.5)}
                   filter={isCentral ? "url(#glow)" : undefined}
                   className="transition-all duration-200"
@@ -380,7 +380,7 @@ function MindMapCanvas({
                     cy="0"
                     r={Math.max(NODE_WIDTH, NODE_HEIGHT) / 2 + 6}
                     fill="none"
-                    stroke="hsl(var(--ring))"
+                    stroke="var(--ring)"
                     strokeWidth={2}
                     strokeDasharray="6,4"
                   />
@@ -538,7 +538,7 @@ export const MindMapViewer = React.forwardRef<HTMLDivElement, MindMapViewerProps
       onMouseLeave={handleMouseLeave}
       onContextMenu={e => e.preventDefault()}
     >
-      <div className="absolute inset-0" style={{ transform: `scale(${scale})`, transformOrigin: "center center" }}>
+      <div className="absolute inset-0">
         <MindMapCanvas 
           data={data} 
           scale={scale}
