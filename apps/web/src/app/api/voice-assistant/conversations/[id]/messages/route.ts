@@ -68,6 +68,8 @@ export async function POST(
         temperature: 0.6,
         maxTokens: 800,
         timeoutMs: 25000, // per-attempt timeout
+        maxRetries: 1,
+        totalTimeoutMs: 30000,
       })
     } catch (aiError) {
       // AI errors (config, auth, rate limit, timeout, network) -> return formatted error

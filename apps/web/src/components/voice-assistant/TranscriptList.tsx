@@ -4,7 +4,6 @@ import { useRef, useImperativeHandle, forwardRef, useEffect } from "react"
 import { cn } from "@/lib/utils"
 import { MessageBubble } from "./MessageBubble"
 import { VoiceOrb } from "./VoiceOrb"
-import { useVoiceConversation } from "@/hooks/use-voice-conversation"
 import type { Message } from "./types"
 
 export interface TranscriptListHandle {
@@ -14,6 +13,7 @@ export interface TranscriptListHandle {
 
 interface TranscriptListProps {
   messages?: Message[]
+  onSuggestion?: (text: string) => void
   isProcessing: boolean
   isSpeaking: boolean
   speakingMessageId: string | null
@@ -27,6 +27,7 @@ interface TranscriptListProps {
 const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps>(
   ({ 
     messages = [], 
+    onSuggestion,
     isProcessing, 
     isSpeaking, 
     speakingMessageId, 
@@ -36,11 +37,11 @@ const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps
     userScrolled,
     setUserScrolled,
   }, ref) => {
-    const containerRef = useRef<HTMLDivElement>(null)
+    const bottomRef = useRef<HTMLDivElement>(null)
     const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     const scrollToBottom = () => {
-      containerRef.current?.scrollIntoView({ behavior: "smooth" })
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" })
     }
 
     useImperativeHandle(ref, () => ({
@@ -55,7 +56,7 @@ const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps
         scrollToBottom()
       }, 100)
       return () => { if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current) }
-    }, [messages.length])
+    }, [messages.length, isProcessing, isSpeaking, userScrolled])
 
     const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
@@ -67,7 +68,6 @@ const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps
 
     return (
       <div
-        ref={containerRef}
         className="flex-1 overflow-y-auto p-4 space-y-4"
         onScroll={handleScroll}
       >
@@ -86,7 +86,7 @@ const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps
               {["Explain a topic", "Plan my study week", "Quiz me", "Help me prepare for an exam"].map((suggestion) => (
                 <button
                   key={suggestion}
-                  onClick={() => {}}
+                  onClick={() => onSuggestion?.(suggestion)}
                   disabled={isProcessing}
                   className="w-full sm:w-auto px-4 py-2 text-sm font-medium text-primary bg-primary/10 rounded-lg hover:bg-primary/20 transition-colors"
                 >
@@ -143,7 +143,7 @@ const TranscriptListInner = forwardRef<TranscriptListHandle, TranscriptListProps
                 </div>
               )}
             </div>
-            <div ref={containerRef} />
+            <div ref={bottomRef} />
           </>
         )}
       </div>

@@ -1,12 +1,14 @@
 "use client"
 
-import { useState, useCallback, useEffect, useRef } from "react"
+import { useState, useCallback, useEffect } from "react"
 
 interface SpeechSynthesisOptions {
   voice?: SpeechSynthesisVoice | null
   rate?: number
   pitch?: number
   volume?: number
+  /** Queue after whatever is already speaking instead of cancelling it first. */
+  append?: boolean
   onStart?: () => void
   onEnd?: () => void
   onError?: (error: string) => void
@@ -23,145 +25,108 @@ interface UseSpeechSynthesisReturn {
   error: string | null
 }
 
+function hasSynth(): boolean {
+  return typeof window !== "undefined" && "speechSynthesis" in window
+}
+
 export function useSpeechSynthesis(): UseSpeechSynthesisReturn {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isSupported, setIsSupported] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
-  const isSpeakingRef = useRef(false)
 
-  // Check browser support
   useEffect(() => {
-    setIsSupported("speechSynthesis" in window)
+    setIsSupported(hasSynth())
   }, [])
 
-  const speak = useCallback((
-    text: string,
-    options: SpeechSynthesisOptions = {}
-  ) => {
-    if (!isSupported) {
-      setError("Speech synthesis is not supported in this browser")
+  const cancel = useCallback(() => {
+    if (hasSynth()) window.speechSynthesis.cancel()
+    setIsSpeaking(false)
+  }, [])
+
+  // IMPORTANT: support is checked at call time via hasSynth(). The old version read the
+  // `isSupported` state inside a useCallback with [] deps, so it was frozen at `false`
+  // and speak() returned early forever (no audio, and onEnd/onError never fired, which
+  // left the UI stuck on "Thinking..." / "Stop speaking").
+  const speak = useCallback((text: string, options: SpeechSynthesisOptions = {}) => {
+    if (!hasSynth()) {
+      const msg = "Speech synthesis is not supported in this browser"
+      setError(msg)
+      options.onError?.(msg)
+      return
+    }
+    if (!text.trim()) {
+      options.onEnd?.()
       return
     }
 
-    if (!text.trim()) return
-
-    // Cancel any ongoing speech
-    cancel()
+    const synth = window.speechSynthesis
+    if (!options.append) synth.cancel()
+    if (synth.paused) synth.resume() // Chrome can get stuck in a paused state
 
     const utterance = new SpeechSynthesisUtterance(text)
-    utteranceRef.current = utterance
-
-    // Set voice if provided
-    if (options.voice) {
-      utterance.voice = options.voice
-    }
-
-    // Set other options
+    if (options.voice) utterance.voice = options.voice
     utterance.rate = options.rate ?? 1
     utterance.pitch = options.pitch ?? 1
     utterance.volume = options.volume ?? 1
 
     utterance.onstart = () => {
       setIsSpeaking(true)
-      isSpeakingRef.current = true
-      if (options.onStart) options.onStart()
+      options.onStart?.()
     }
-
     utterance.onend = () => {
-      setIsSpeaking(false)
-      isSpeakingRef.current = false
-      utteranceRef.current = null
-      if (options.onEnd) options.onEnd()
+      if (!synth.speaking && !synth.pending) setIsSpeaking(false)
+      options.onEnd?.()
     }
-
     utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
-      const errorMessage = getErrorMessage(event.error)
-      setError(errorMessage)
-      if (options.onError) options.onError(errorMessage)
-      setIsSpeaking(false)
-      isSpeakingRef.current = false
-      utteranceRef.current = null
+      if (!synth.speaking && !synth.pending) setIsSpeaking(false)
+      // A cancel/interrupt is normal (user pressed stop / barge-in), not an error.
+      if (event.error === "canceled" || event.error === "interrupted") {
+        options.onEnd?.()
+        return
+      }
+      const msg = getErrorMessage(event.error)
+      setError(msg)
+      options.onError?.(msg)
     }
-
-    utterance.onboundary = (event: SpeechSynthesisEvent) => {
-      if (options.onBoundary) options.onBoundary(event)
-    }
+    utterance.onboundary = (event: SpeechSynthesisEvent) => options.onBoundary?.(event)
 
     try {
-      window.speechSynthesis.speak(utterance)
-    } catch (err) {
-      const errorMessage = "Failed to start speech synthesis"
-      setError(errorMessage)
+      synth.speak(utterance)
+    } catch {
+      const msg = "Failed to start speech synthesis"
+      setError(msg)
+      options.onError?.(msg)
     }
-  }, [])
-
-  const cancel = useCallback(() => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel()
-    }
-    setIsSpeaking(false)
-    isSpeakingRef.current = false
-    utteranceRef.current = null
   }, [])
 
   const pause = useCallback(() => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.pause()
-    }
+    if (hasSynth()) window.speechSynthesis.pause()
   }, [])
 
   const resume = useCallback(() => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.resume()
-    }
+    if (hasSynth()) window.speechSynthesis.resume()
   }, [])
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel()
-      }
+      if (hasSynth()) window.speechSynthesis.cancel()
     }
   }, [])
 
-  return {
-    speak,
-    cancel,
-    pause,
-    resume,
-    isSpeaking,
-    isSupported,
-    error
-  }
+  return { speak, cancel, pause, resume, isSpeaking, isSupported, error }
 }
 
 function getErrorMessage(error: SpeechSynthesisErrorCode): string {
   switch (error) {
-    case "canceled":
-      return "Speech synthesis was canceled"
-    case "interrupted":
-      return "Speech synthesis was interrupted"
-    case "audio-busy":
-      return "Audio system is busy"
-    case "audio-hardware":
-      return "Audio hardware error"
-    case "network":
-      return "Network error during speech synthesis"
-    case "synthesis-unavailable":
-      return "Speech synthesis unavailable"
-    case "synthesis-failed":
-      return "Speech synthesis failed"
-    case "language-unavailable":
-      return "Language not available for synthesis"
-    case "voice-unavailable":
-      return "Selected voice unavailable"
-    case "text-too-long":
-      return "Text too long for synthesis"
-    case "invalid-argument":
-      return "Invalid argument for synthesis"
-    default:
-      return `Speech synthesis error: ${error}`
+    case "audio-busy": return "Audio system is busy"
+    case "audio-hardware": return "Audio hardware error"
+    case "network": return "Network error during speech synthesis"
+    case "synthesis-unavailable": return "Speech synthesis unavailable"
+    case "synthesis-failed": return "Speech synthesis failed"
+    case "language-unavailable": return "Language not available for synthesis"
+    case "voice-unavailable": return "Selected voice unavailable"
+    case "text-too-long": return "Text too long for synthesis"
+    case "invalid-argument": return "Invalid argument for synthesis"
+    default: return `Speech synthesis error: ${error}`
   }
 }

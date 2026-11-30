@@ -529,10 +529,11 @@ export async function fetchWithAIRetry(
   model: string,
   timeoutMs = getAIRequestTimeoutMs(),
   maxRetries = 4,
-  taskType: AITaskType = 'chat'
+  taskType: AITaskType = 'chat',
+  totalTimeoutMs?: number
 ): Promise<Response> {
   const retries = Math.max(0, Math.min(4, Math.floor(maxRetries)))
-  const totalDeadlineMs = getAITotalTimeoutMs(taskType)
+  const totalDeadlineMs = totalTimeoutMs ?? getAITotalTimeoutMs(taskType)
   const deadline = totalDeadlineMs > 0 ? Date.now() + totalDeadlineMs : undefined
   
   for (let attempt = 0; ; attempt++) {
@@ -1018,6 +1019,10 @@ export interface TextGenerationInput {
   taskType?: AITaskType
   jsonMode?: boolean
   timeoutMs?: number
+  /** Maximum number of retries for transient errors (429, 503). Default: 4. */
+  maxRetries?: number
+  /** Total deadline budget in ms for the entire operation including retries. Default: from AI_TOTAL_TIMEOUT_MS env var. */
+  totalTimeoutMs?: number
 }
 
 export interface TextGenerationOutput {
@@ -1060,6 +1065,8 @@ export async function generateText(input: TextGenerationInput): Promise<TextGene
   const maxTokens = input.maxTokens ?? 2048
   const taskType = input.taskType || 'chat'
   const timeoutMs = input.timeoutMs ?? getAIRequestTimeoutMs(taskType)
+  const maxRetries = input.maxRetries ?? 4
+  const totalTimeoutMs = input.totalTimeoutMs ?? getAITotalTimeoutMs(taskType)
 
   let text = ''
   let tokenUsage: TokenUsage = { prompt: 0, completion: 0, total: 0 }
@@ -1098,7 +1105,7 @@ export async function generateText(input: TextGenerationInput): Promise<TextGene
       config.provider,
       config.model,
       timeoutMs,
-      4,
+      maxRetries,
       taskType
     )
 
@@ -1143,7 +1150,7 @@ export async function generateText(input: TextGenerationInput): Promise<TextGene
       config.provider,
       config.model,
       timeoutMs,
-      4,
+      maxRetries,
       taskType
     )
 
@@ -1204,7 +1211,7 @@ export async function generateText(input: TextGenerationInput): Promise<TextGene
       config.provider,
       config.model,
       timeoutMs,
-      4,
+      maxRetries,
       taskType
     )
 

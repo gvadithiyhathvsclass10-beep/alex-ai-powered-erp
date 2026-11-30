@@ -17,12 +17,12 @@ interface VoiceSettings {
   maxEmptyRounds: number
 }
 
-const SETTINGS_STORAGE_KEY = "alex-voice-settings"
+const SETTINGS_STORAGE_KEY = "alex-voice-settings-v2"
 
 function getDefaultSettings(): VoiceSettings {
   return {
     speakReplies: true,
-    handsFree: false,
+    handsFree: true,
     selectedVoice: null,
     recognitionLanguage: "en-US",
     speechRate: 1,
@@ -85,6 +85,17 @@ export function useVoiceConversation() {
   const isSpeakingQueueRef = useRef(false)
   const pendingUserMessageRef = useRef<string | null>(null)
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Voice-pipeline refs (read inside long-lived speech callbacks, so they must be refs, not state)
+  const sendRef = useRef<(text?: string, opts?: { viaVoice?: boolean }) => Promise<void>>(async () => {})
+  const startListeningRef = useRef<() => Promise<void>>(async () => {})
+  const resetTranscriptRef = useRef<() => void>(() => {})
+  const interimRef = useRef("")
+  const suppressAutoSendRef = useRef(false)
+  const sessionActiveRef = useRef(false) // true while a hands-free voice session is running
+  const skipLoadForIdRef = useRef<string | null>(null) // don't refetch a conversation we just created locally
+  const timedOutRef = useRef(false)
+  const emptyRoundsRef = useRef(0)
+  const maxEmptyRoundsRef = useRef(3)
 
   // Speech recognition
   const {
@@ -104,8 +115,49 @@ export function useVoiceConversation() {
     autoStop: true,
     silenceMs: settings.silenceMs,
     maxEmptyRounds: settings.maxEmptyRounds,
-    onError: (err) => setError(err),
+    onInterim: (t) => { interimRef.current = t },
+    // Fires when the browser decides you stopped talking (or you tapped stop): auto-send.
+    onRecognitionEnded: (finalText) => {
+      const heard = (finalText || interimRef.current || "").trim()
+      interimRef.current = ""
+      if (suppressAutoSendRef.current) {
+        suppressAutoSendRef.current = false
+        return
+      }
+      if (heard.length < 2) {
+        // Heard nothing. In a hands-free session, try again a few times, then give up politely.
+        if (sessionActiveRef.current && !isProcessingRef.current) {
+          emptyRoundsRef.current += 1
+          if (emptyRoundsRef.current < maxEmptyRoundsRef.current) {
+            setTimeout(() => {
+              if (sessionActiveRef.current && !isProcessingRef.current) void startListeningRef.current()
+            }, 300)
+          } else {
+            sessionActiveRef.current = false
+            emptyRoundsRef.current = 0
+            setError("I didn't hear anything. Tap the mic and try again.")
+          }
+        }
+        return
+      }
+      emptyRoundsRef.current = 0
+      if (!isProcessingRef.current) {
+        resetTranscriptRef.current()
+        void sendRef.current(heard, { viaVoice: true })
+      }
+    },
+    onError: (err) => {
+      // "cancelled" = we stopped the mic ourselves; "no speech" is handled by the retry logic above.
+      if (/cancelled|canceled|aborted|no speech was detected/i.test(err)) return
+      sessionActiveRef.current = false
+      setError(err)
+    },
   })
+  useEffect(() => {
+    startListeningRef.current = startListening
+    resetTranscriptRef.current = resetTranscript
+    maxEmptyRoundsRef.current = settings.maxEmptyRounds
+  }, [startListening, resetTranscript, settings.maxEmptyRounds])
 
   // Speech synthesis
   const {
@@ -156,6 +208,12 @@ export function useVoiceConversation() {
 
   // Load messages when conversationId changes
   useEffect(() => {
+    // A conversation we just created locally has no server messages yet; refetching would
+    // wipe the optimistic user message (this was hiding replies).
+    if (conversationId && skipLoadForIdRef.current === conversationId) {
+      skipLoadForIdRef.current = null
+      return
+    }
     let mounted = true
     const loadMessages = async () => {
       if (!conversationId) {
@@ -257,10 +315,12 @@ export function useVoiceConversation() {
     setHealthInfo(null)
     setIsProcessing(false)
     isProcessingRef.current = false
+    sessionActiveRef.current = false
+    suppressAutoSendRef.current = isListening
     cancel()
     stopListening()
     resetTranscript()
-  }, [cancel, stopListening, resetTranscript])
+  }, [isListening, cancel, stopListening, resetTranscript])
 
   // Select conversation
   const handleSelectConversation = useCallback((id: string) => {
@@ -291,6 +351,8 @@ export function useVoiceConversation() {
 
   // Stop all operations
   const handleStop = useCallback(() => {
+    sessionActiveRef.current = false
+    suppressAutoSendRef.current = isListening
     stopListening()
     cancel()
     setIsProcessing(false)
@@ -306,7 +368,7 @@ export function useVoiceConversation() {
       clearTimeout(retryTimeoutRef.current)
       retryTimeoutRef.current = null
     }
-  }, [stopListening, cancel])
+  }, [isListening, stopListening, cancel])
 
   // Fetch health info for error banner - defined early to avoid hoisting issues
   const fetchHealthInfo = useCallback(async () => {
@@ -325,46 +387,44 @@ export function useVoiceConversation() {
     }
   }, [])
 
-  // Speak response with sentence-level chunking - defined early to avoid hoisting issues
+  // Speak a reply sentence by sentence. Never hangs: every sentence has a watchdog, and
+  // isSpeaking is always reset in finally.
   const speakResponse = useCallback(async (text: string) => {
-    const cleanText = stripMarkdownForSpeech(text)
-    const sentences = splitIntoSentences(cleanText)
-    
+    const sentences = splitIntoSentences(stripMarkdownForSpeech(text)).filter(sn => sn.trim())
     if (sentences.length === 0) return
 
+    cancel() // clear anything still speaking
+    await new Promise(r => setTimeout(r, 60)) // Chrome drops a speak() fired right after cancel()
     setIsSpeaking(true)
-    speakQueueRef.current = sentences
     isSpeakingQueueRef.current = true
 
-    const processQueue = async () => {
-      while (speakQueueRef.current.length > 0 && isSpeakingQueueRef.current) {
-        const sentence = speakQueueRef.current.shift()!
-        if (!sentence.trim()) continue
-
-        try {
-          await new Promise<void>((resolve, reject) => {
-            speak(sentence, {
-              voice: voices.find(v => v.name === settings.selectedVoice) || null,
-              rate: settings.speechRate,
-              pitch: settings.speechPitch,
-              volume: settings.voiceVolume,
-              onEnd: resolve,
-              onError: reject,
-            })
+    const voice = voices.find(v => v.name === settings.selectedVoice) || null
+    try {
+      for (const sentence of sentences) {
+        if (!isSpeakingQueueRef.current) break
+        await new Promise<void>((resolve) => {
+          const maxMs = Math.max(5000, (sentence.length * 180) / Math.max(0.5, settings.speechRate))
+          const watchdog = setTimeout(resolve, maxMs)
+          const done = () => { clearTimeout(watchdog); resolve() }
+          speak(sentence, {
+            voice,
+            rate: settings.speechRate,
+            pitch: settings.speechPitch,
+            volume: settings.voiceVolume,
+            append: true,
+            onEnd: done,
+            onError: done,
           })
-        } catch {
-          // Continue with next sentence even if one fails
-        }
+        })
       }
-      setIsSpeaking(false)
+    } finally {
       isSpeakingQueueRef.current = false
+      setIsSpeaking(false)
     }
-
-    await processQueue()
-  }, [settings, voices, speak])
+  }, [settings.selectedVoice, settings.speechRate, settings.speechPitch, settings.voiceVolume, voices, speak, cancel])
 
   // Send text message with timeout and retry support
-  const handleSendText = useCallback(async (text?: string) => {
+  const handleSendText = useCallback(async (text?: string, opts?: { viaVoice?: boolean }) => {
     const messageText = text || ""
     if (!messageText.trim() && !text) return
 
@@ -373,6 +433,7 @@ export function useVoiceConversation() {
     if (!currentConvId) {
       try {
         currentConvId = await createConversation()
+        skipLoadForIdRef.current = currentConvId // keep local messages; nothing is on the server yet
         setConversationId(currentConvId)
       } catch (err) {
         setError("Failed to create conversation")
@@ -407,7 +468,9 @@ export function useVoiceConversation() {
 
       // Add a 35s hard timeout on the client side
       const timeoutMs = 35000
+      timedOutRef.current = false
       const timeoutId = setTimeout(() => {
+        timedOutRef.current = true
         abortControllerRef.current?.abort()
       }, timeoutMs)
 
@@ -454,18 +517,26 @@ export function useVoiceConversation() {
       }
       setMessages(prev => [...prev, assistantMessage])
 
+      // Reply is here: leave the "Thinking" state BEFORE speaking
+      setIsProcessing(false)
+      isProcessingRef.current = false
+
       // Speak the response if enabled
       if (settings.speakReplies && data.response) {
         await speakResponse(data.response)
       }
 
-      // Auto-listen if hands-free mode
-      if (settings.handsFree) {
-        setTimeout(() => startListening(), 500)
+      // Continuous conversation: after a spoken exchange, listen again until the user stops it
+      if (settings.handsFree && opts?.viaVoice && sessionActiveRef.current) {
+        setTimeout(() => {
+          if (sessionActiveRef.current && !isProcessingRef.current) void startListeningRef.current()
+        }, 400)
       }
 
     } catch (err) {
-      if (err instanceof Error && err.name !== "AbortError") {
+      if (err instanceof Error && err.name === "AbortError" && !timedOutRef.current) {
+        // user pressed stop - nothing to report
+      } else if (err instanceof Error && err.name !== "AbortError") {
         setError(err.message)
         setErrorCode('CLIENT_ERROR')
         // Mark user message as failed and retryable
@@ -486,7 +557,10 @@ export function useVoiceConversation() {
       setIsProcessing(false)
       isProcessingRef.current = false
     }
-  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, startListening, speakResponse, fetchHealthInfo])
+  }, [conversationId, createConversation, settings.speakReplies, settings.handsFree, speakResponse, fetchHealthInfo])
+  useEffect(() => {
+    sendRef.current = handleSendText
+  }, [handleSendText])
 
   // Retry the last failed message
   const handleRetry = useCallback(async () => {
@@ -509,19 +583,26 @@ export function useVoiceConversation() {
     setIsSpeaking(false)
   }, [cancel])
 
-  // Handle voice input
+  // Mic button. Tap = start talking; tap again = "I'm done" (what was heard is auto-sent).
+  // Tapping while the assistant is speaking interrupts it and starts listening (barge-in).
   const handleVoiceInput = useCallback(() => {
     if (isListening) {
-      stopListening()
-      if (transcript.trim()) {
-        handleSendText(transcript)
-        resetTranscript()
-      }
-    } else {
-      resetTranscript()
-      startListening()
+      // Tapping stop with nothing heard ends the hands-free session; with speech, it sends and continues.
+      const hasText = (transcript.trim() || interimRef.current.trim()).length > 0
+      if (!hasText) sessionActiveRef.current = false
+      stopListening() // recognition end -> onRecognitionEnded auto-sends what was heard
+      return
     }
-  }, [isListening, transcript, handleSendText, stopListening, startListening, resetTranscript])
+    if (isSpeakingQueueRef.current || isSpeaking) {
+      isSpeakingQueueRef.current = false
+      cancel()
+      setIsSpeaking(false)
+    }
+    setError(null)
+    sessionActiveRef.current = true
+    resetTranscript()
+    void startListening()
+  }, [isListening, isSpeaking, transcript, stopListening, cancel, startListening, resetTranscript])
 
   // Clear error
   const clearError = useCallback(() => {

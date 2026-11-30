@@ -204,6 +204,8 @@ export function VoiceAssistant() {
         {/* Transcript */}
         <TranscriptList
           ref={transcriptListRef}
+          messages={messages}
+          onSuggestion={(text) => { void handleSendText(text) }}
           userScrolled={userScrolled}
           setUserScrolled={setUserScrolled}
           isProcessing={isProcessing}

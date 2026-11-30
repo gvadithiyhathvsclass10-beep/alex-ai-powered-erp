@@ -3,7 +3,6 @@
 import { Plus, History, SlidersHorizontal, Volume2, VolumeX, Mic, Square } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { useVoiceConversation } from "@/hooks/use-voice-conversation"
 
 interface ToolbarProps {
   isProcessing: boolean

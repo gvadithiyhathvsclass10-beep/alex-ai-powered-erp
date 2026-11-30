@@ -88,6 +88,8 @@ If asked for code or details, you may provide them but keep the spoken version b
               temperature: 0.6,
               maxTokens: 800,
               timeoutMs: 25000, // per-attempt timeout
+              maxRetries: 1,
+              totalTimeoutMs: 30000,
             })
           } catch (aiError) {
             const { status, body } = formatAIServiceErrorResponse(aiError)
