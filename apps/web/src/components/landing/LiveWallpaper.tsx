@@ -17,11 +17,11 @@ interface BlobConfig {
 }
 
 const blobConfigs: BlobConfig[] = [
-  { width: 500, height: 500, left: -160, top: -140, background: "var(--neon-blue)", opacity: 0.18, blur: 90, animation: "drift-1", delay: 0 },
-  { width: 480, height: 480, right: -140, top: 60, background: "var(--neon-purple)", opacity: 0.16, blur: 90, animation: "drift-2", delay: 2000 },
-  { width: 420, height: 420, left: 0.3, bottom: -220, background: "var(--neon-pink)", opacity: 0.14, blur: 90, animation: "drift-3", delay: 4000 },
-  { width: 500, height: 500, right: -200, bottom: -180, background: "var(--neon-blue)", opacity: 0.12, blur: 90, animation: "drift-4", delay: 6000 },
-  { width: 480, height: 480, left: 0.2, bottom: -180, background: "var(--neon-green)", opacity: 0.14, blur: 90, animation: "drift-3", delay: 8000 },
+  { width: 550, height: 550, left: -180, top: -160, background: "var(--neon-blue)", opacity: 0.22, blur: 90, animation: "drift-1", delay: 0 },
+  { width: 520, height: 520, right: -160, top: 80, background: "var(--neon-purple)", opacity: 0.2, blur: 90, animation: "drift-2", delay: 2000 },
+  { width: 450, height: 450, left: 200, bottom: -240, background: "var(--neon-pink)", opacity: 0.18, blur: 90, animation: "drift-3", delay: 4000 },
+  { width: 550, height: 550, right: -220, bottom: -200, background: "var(--neon-blue)", opacity: 0.16, blur: 90, animation: "drift-4", delay: 6000 },
+  { width: 520, height: 520, left: 150, bottom: -200, background: "var(--neon-green)", opacity: 0.18, blur: 90, animation: "drift-3", delay: 8000 },
 ]
 
 export function LiveWallpaper() {

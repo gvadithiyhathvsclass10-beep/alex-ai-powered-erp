@@ -658,7 +658,7 @@ export default function AssistantPage() {
                   <div className="border-t border-border/50 pt-4 space-y-4">
                     <h4 className="font-medium text-foreground">Active Provider</h4>
                     {activeProvider ? (
-                      <div className="panel-elevated p-4 space-y-2">
+                      <div className="panel p-4 space-y-2">
                         <div className="flex items-center gap-3">
                           <div className="p-2 rounded-lg bg-primary/10">
                             <Bot className="h-5 w-5 text-primary" />
@@ -673,7 +673,7 @@ export default function AssistantPage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="panel-elevated p-4 text-center text-muted-foreground">
+                      <div className="panel p-4 text-center text-muted-foreground">
                         No active provider configured
                       </div>
                     )}

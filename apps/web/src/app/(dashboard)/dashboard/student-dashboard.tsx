@@ -41,12 +41,12 @@ interface DashboardProps {
 }
 
 const quickActions = [
-  { label: "AI Assistant", href: "/dashboard/assistant", icon: Bot, description: "Chat with your AI tutor", primary: true },
-  { label: "Upload Document", href: "/dashboard/documents", icon: FolderOpen, description: "Add study materials" },
-  { label: "Study Studio", href: "/dashboard/study-studio", icon: Brain, description: "Generate flashcards & notes" },
-  { label: "Smart Planner", href: "/dashboard/planner", icon: Calendar, description: "Plan your study schedule" },
-  { label: "Research Lab", href: "/dashboard/research", icon: FlaskConical, description: "Collaborative research" },
-  { label: "Personal Drive", href: "/dashboard/drive", icon: Cloud, description: "Import files from Dropbox" },
+  { label: "AI Assistant", href: "/dashboard/assistant", icon: Bot, description: "Chat with your AI tutor", primary: true, color: "neon-blue" },
+  { label: "Upload Document", href: "/dashboard/documents", icon: FolderOpen, description: "Add study materials", color: "neon-green" },
+  { label: "Study Studio", href: "/dashboard/study-studio", icon: Brain, description: "Generate flashcards & notes", color: "neon-purple" },
+  { label: "Smart Planner", href: "/dashboard/planner", icon: Calendar, description: "Plan your study schedule", color: "neon-blue" },
+  { label: "Research Lab", href: "/dashboard/research", icon: FlaskConical, description: "Collaborative research", color: "neon-pink" },
+  { label: "Personal Drive", href: "/dashboard/drive", icon: Cloud, description: "Import files from Dropbox", color: "neon-green" },
 ]
 
 const stats = [
@@ -130,15 +130,25 @@ export function StudentDashboard({ user }: DashboardProps) {
           <h2 className="text-xl font-semibold text-foreground">Quick Actions</h2>
         </div>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {quickActions.map((action) => (
+          {quickActions.map((action) => {
+            const colorMap = {
+              "neon-blue": "var(--neon-blue)",
+              "neon-purple": "var(--neon-purple)",
+              "neon-pink": "var(--neon-pink)",
+              "neon-green": "var(--neon-green)",
+            }
+            const iconBgColor = action.color ? `color-mix(in srgb, ${colorMap[action.color]} 18%, transparent)` : "var(--primary)/10"
+            const iconColor = action.color ? colorMap[action.color] : "var(--primary)"
+            const isPrimary = action.primary === true
+            return (
             <Card key={action.label} className="panel-hover panel transition-all duration-300 group">
               <CardContent className="pt-6">
                 <Link href={action.href} className="flex items-start gap-4">
                   <div className={cn(
                     "p-3 rounded-xl flex-shrink-0 transition-all duration-300 group-hover:scale-105",
-                    action.primary ? "bg-gradient-primary" : "bg-primary/10"
-                  )}>
-                    <action.icon className={cn("h-6 w-6", action.primary ? "text-primary-foreground" : "text-primary")} />
+                    isPrimary ? "bg-gradient-primary" : ""
+                  )} style={isPrimary ? undefined : { backgroundColor: iconBgColor }}>
+                    <action.icon className={cn("h-6 w-6", isPrimary ? "text-primary-foreground" : "")} style={isPrimary ? undefined : { color: iconColor }} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <h3 className="font-medium text-foreground group-hover:text-primary transition-colors">{action.label}</h3>
@@ -150,8 +160,9 @@ export function StudentDashboard({ user }: DashboardProps) {
                 </Link>
               </CardContent>
             </Card>
-          ))}
-        </div>
+          )
+        }
+      )}</div>
       </div>
 
       {/* Bottom Grid */}
