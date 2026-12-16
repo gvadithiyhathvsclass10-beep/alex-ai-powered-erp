@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client'
 import { hash } from 'bcryptjs'
+import { seedDemoAcademics } from './demo-academics'
 
 const prisma = new PrismaClient()
 
@@ -7,6 +8,11 @@ async function main() {
   console.log('🌱 Starting database seed...')
 
   // Clean up existing data (in reverse order of dependencies)
+  await prisma.integrityWarning.deleteMany()
+  await prisma.testAnswer.deleteMany()
+  await prisma.testAttempt.deleteMany()
+  await prisma.testQuestion.deleteMany()
+  await prisma.onlineTest.deleteMany()
   await prisma.generatedImage.deleteMany()
   await prisma.quizAttempt.deleteMany()
   await prisma.quiz.deleteMany()
@@ -656,6 +662,10 @@ async function main() {
     })
   }
   console.log('📊 Created assessment results')
+
+  // Add recent attendance sessions, assessments, and online tests with
+  // relative dates so the demo always looks current.
+  await seedDemoAcademics(prisma)
 
   // Create assignments
   await prisma.assignment.create({

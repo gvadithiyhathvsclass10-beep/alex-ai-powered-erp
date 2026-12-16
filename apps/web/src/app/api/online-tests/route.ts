@@ -11,18 +11,36 @@ export async function GET() {
       const whereClause =
         user.role === 'ADMIN'
           ? {}
-          : { createdBy: user.id }
+          : {
+              OR: [
+                { createdBy: user.id },
+                { subject: { lecturers: { some: { userId: user.id } } } },
+              ],
+            }
 
       const tests = await prisma.onlineTest.findMany({
         where: whereClause,
         include: {
           subject: { select: { id: true, name: true, code: true } },
+          questions: { orderBy: { order: 'asc' } },
           _count: { select: { questions: true, attempts: true } },
         },
         orderBy: { createdAt: 'desc' },
       })
 
-      return NextResponse.json({ tests: tests.map(serializeBigInt) })
+      const now = new Date()
+      return NextResponse.json({
+        tests: tests.map((test) => ({
+          ...serializeBigInt(test),
+          userAttempts: [],
+          // Lets lecturers and admins preview a test from the same
+          // Available tab that students use.
+          canAttempt:
+            test.isPublished &&
+            (!test.startTime || test.startTime <= now) &&
+            (!test.endTime || test.endTime >= now),
+        })),
+      })
     }
 
     // For students, show published tests they can take

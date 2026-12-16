@@ -57,7 +57,12 @@ pnpm db:push
 
 # Seed with demo data (creates 1 admin, 2 lecturers, 1 mentor, 5 students, courses, subjects, etc.)
 pnpm db:seed
+
+# Add or refresh demo attendance, assessments, and online tests without wiping existing data
+pnpm db:seed:demo
 ```
+
+For the deployed Render database, run the **Seed Demo Academics** workflow from the repository's **Actions** tab. It uses the existing `NEON_DIRECT_URL` secret and only adds missing demo records.
 
 ### 5. Start Development Server
 

@@ -20,6 +20,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:seed": "tsx prisma/seed.ts",
+    "db:seed:demo": "tsx prisma/seed-demo-academics.ts",
     "db:reset": "node ../../scripts/reset-dev-db.js",
     "postinstall": "prisma generate --schema=prisma/schema.prisma"
   },
