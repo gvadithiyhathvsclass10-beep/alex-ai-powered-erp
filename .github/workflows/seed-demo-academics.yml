@@ -36,19 +36,14 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter @alex/web run db:generate
 
-      - name: Validate database secret
-        run: |
-          if [ -z "${{ secrets.NEON_DIRECT_URL }}" ]; then
-            echo "::error::NEON_DIRECT_URL secret is not set"
-            exit 1
-          fi
-          echo "NEON_DIRECT_URL is configured"
+      - name: Resolve production database
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+        run: pnpm --filter @alex/web exec tsx prisma/resolve-neon-database.mjs
 
       - name: Add demo academic data
         run: pnpm --filter @alex/web run db:seed:demo
-        env:
-          DATABASE_URL: ${{ secrets.NEON_DIRECT_URL }}
-          DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
 
       - name: Summary
         run: |

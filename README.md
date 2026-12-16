@@ -62,7 +62,7 @@ pnpm db:seed
 pnpm db:seed:demo
 ```
 
-For the deployed Render database, run the **Seed Demo Academics** workflow from the repository's **Actions** tab. It uses the existing `NEON_DIRECT_URL` secret and only adds missing demo records.
+For the deployed Render database, run the **Seed Demo Academics** workflow from the repository's **Actions** tab. It uses the existing `NEON_DIRECT_URL` secret (or discovers the database through `NEON_API_KEY`) and only adds missing demo records, including the institution, subjects, and demo accounts if the database is fresh.
 
 ### 5. Start Development Server
 

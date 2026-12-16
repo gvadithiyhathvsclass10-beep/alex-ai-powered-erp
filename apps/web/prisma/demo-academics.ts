@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
+import { hash } from 'bcryptjs'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const DEMO_PASSWORD = 'password123'
 
 type DemoQuestionPlan = {
   prompt: string
@@ -280,116 +282,277 @@ const TEST_PLANS: DemoTestPlan[] = [
   },
 ]
 
-export async function seedDemoAcademics(prisma: PrismaClient): Promise<void> {
-  const institution =
+const DEMO_LECTURERS = [
+  { email: 'prof.smith@techuniversity.edu', firstName: 'John', lastName: 'Smith' },
+  { email: 'prof.jones@techuniversity.edu', firstName: 'Sarah', lastName: 'Jones' },
+]
+
+const DEMO_STUDENTS = [
+  { email: 'alice.student@techuniversity.edu', firstName: 'Alice', lastName: 'Anderson' },
+  { email: 'bob.student@techuniversity.edu', firstName: 'Bob', lastName: 'Brown' },
+  { email: 'carol.student@techuniversity.edu', firstName: 'Carol', lastName: 'Chen' },
+  { email: 'david.student@techuniversity.edu', firstName: 'David', lastName: 'Davis' },
+  { email: 'eve.student@techuniversity.edu', firstName: 'Eve', lastName: 'Evans' },
+]
+
+const DEMO_SUBJECTS = [
+  {
+    code: 'CS201',
+    name: 'Data Structures and Algorithms',
+    credits: 4,
+    description: 'Fundamental data structures and algorithmic techniques',
+    syllabus:
+      'Arrays, Linked Lists, Stacks, Queues, Trees, Graphs, Sorting, Searching, Dynamic Programming',
+  },
+  {
+    code: 'CS301',
+    name: 'Computer Networks',
+    credits: 3,
+    description: 'Fundamentals of computer networking and protocols',
+    syllabus: 'OSI Model, TCP/IP, Routing, Switching, Network Security, Wireless Networks',
+  },
+  {
+    code: 'CS302',
+    name: 'Database Systems',
+    credits: 3,
+    description: 'Relational databases, SQL, normalization, and transactions',
+    syllabus: 'ER Modeling, SQL, Normalization, Transactions, Indexing, Query Optimization',
+  },
+]
+
+type DemoSubject = {
+  id: string
+  code: string
+  name: string
+  semesterId: string
+}
+
+type DemoStudent = {
+  id: string
+  email: string
+}
+
+type DemoFoundation = {
+  subjects: DemoSubject[]
+  students: DemoStudent[]
+  lecturerBySubject: Map<string, string>
+  defaultUserId: string
+}
+
+async function ensureDemoUser(
+  prisma: PrismaClient,
+  user: { email: string; firstName: string; lastName: string },
+  role: 'LECTURER' | 'STUDENT' | 'ADMIN'
+) {
+  const existing = await prisma.user.findUnique({ where: { email: user.email } })
+  if (existing) return existing
+
+  return prisma.user.create({
+    data: {
+      email: user.email,
+      passwordHash: await hash(DEMO_PASSWORD, 12),
+      firstName: user.firstName,
+      lastName: user.lastName,
+      role,
+      isActive: true,
+      emailVerified: new Date(),
+    },
+  })
+}
+
+/**
+ * Makes sure an institution, department, course, academic year, semester,
+ * subjects, demo accounts, lecturer assignments, memberships, and student
+ * enrollments exist. Everything is idempotent so this can safely run against
+ * a fresh database or an already-seeded one.
+ */
+async function ensureDemoFoundation(prisma: PrismaClient): Promise<DemoFoundation> {
+  const now = new Date()
+
+  let institution =
     (await prisma.institution.findFirst({
       where: { code: 'TU' },
       orderBy: { createdAt: 'asc' },
-    })) ??
-    (await prisma.institution.findFirst({ orderBy: { createdAt: 'asc' } }))
+    })) ?? (await prisma.institution.findFirst({ orderBy: { createdAt: 'asc' } }))
 
   if (!institution) {
-    throw new Error(
-      'Demo academics: no institution found. Run the full database seed first (pnpm db:seed).'
-    )
-  }
-
-  const semester = await prisma.semester.findFirst({
-    where: { institutionId: institution.id },
-    orderBy: [{ isActive: 'desc' }, { startDate: 'desc' }],
-  })
-
-  if (!semester) {
-    throw new Error('Demo academics: no semester found. Run the full database seed first.')
-  }
-
-  const semesterSubjects = await prisma.subject.findMany({
-    where: { institutionId: institution.id, semesterId: semester.id },
-    orderBy: { code: 'asc' },
-    take: 3,
-  })
-
-  const subjects =
-    semesterSubjects.length > 0
-      ? semesterSubjects
-      : await prisma.subject.findMany({
-          where: { institutionId: institution.id },
-          orderBy: { code: 'asc' },
-          take: 3,
-        })
-
-  if (subjects.length === 0) {
-    throw new Error('Demo academics: no subjects found. Run the full database seed first.')
-  }
-
-  let students = await prisma.user.findMany({
-    where: { role: 'STUDENT', email: { endsWith: '@techuniversity.edu' } },
-    orderBy: { email: 'asc' },
-    take: 8,
-  })
-
-  if (students.length === 0) {
-    students = await prisma.user.findMany({
-      where: {
-        role: 'STUDENT',
-        subjectEnrollments: {
-          some: {
-            subjectId: { in: subjects.map((subject) => subject.id) },
-            isActive: true,
-          },
+    institution = await prisma.institution.create({
+      data: {
+        name: 'Tech University',
+        code: 'TU',
+        domain: 'techuniversity.edu',
+        address: '123 Tech Street, Innovation City',
+        phone: '+1-555-0100',
+        email: 'info@techuniversity.edu',
+        settings: {
+          attendanceThreshold: 35,
         },
       },
-      orderBy: { email: 'asc' },
-      take: 8,
+    })
+    console.log('[demo-academics] Created demo institution')
+  }
+
+  let department = await prisma.department.findFirst({
+    where: { institutionId: institution.id, code: 'CS' },
+  })
+  if (!department) {
+    department = await prisma.department.create({
+      data: {
+        name: 'Computer Science',
+        code: 'CS',
+        institutionId: institution.id,
+        description: 'Department of Computer Science and Engineering',
+      },
     })
   }
 
-  if (students.length === 0) {
-    throw new Error(
-      'Demo academics: no student accounts found. Run the full database seed first.'
-    )
+  let course = await prisma.course.findFirst({
+    where: { institutionId: institution.id, code: 'BCS' },
+  })
+  if (!course) {
+    course = await prisma.course.create({
+      data: {
+        name: 'Bachelor of Computer Science',
+        code: 'BCS',
+        institutionId: institution.id,
+        departmentId: department.id,
+        durationYears: 4,
+        description: 'Four-year undergraduate program in Computer Science',
+      },
+    })
   }
 
-  const subjectIds = subjects.map((subject) => subject.id)
-  const assignments = await prisma.lecturerAssignment.findMany({
-    where: { subjectId: { in: subjectIds } },
-    orderBy: { isPrimary: 'desc' },
+  const startYear = now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1
+  const academicYearName = `${startYear}-${startYear + 1}`
+
+  let academicYear = await prisma.academicYear.findFirst({
+    where: {
+      institutionId: institution.id,
+      startDate: { lte: now },
+      endDate: { gte: now },
+    },
+  })
+  if (!academicYear) {
+    academicYear = await prisma.academicYear.findFirst({
+      where: { institutionId: institution.id },
+      orderBy: { startDate: 'desc' },
+    })
+  }
+  if (!academicYear) {
+    academicYear = await prisma.academicYear.create({
+      data: {
+        name: academicYearName,
+        institutionId: institution.id,
+        startDate: new Date(startYear, 5, 1),
+        endDate: new Date(startYear + 1, 4, 31),
+        isActive: true,
+      },
+    })
+  }
+
+  let semester = await prisma.semester.findFirst({
+    where: { institutionId: institution.id, isActive: true },
+    orderBy: { startDate: 'desc' },
+  })
+  if (!semester) {
+    semester = await prisma.semester.create({
+      data: {
+        name: `Fall ${startYear}`,
+        number: 1,
+        institutionId: institution.id,
+        academicYearId: academicYear.id,
+        courseId: course.id,
+        startDate: new Date(now.getTime() - 90 * DAY_MS),
+        endDate: new Date(now.getTime() + 90 * DAY_MS),
+        isActive: true,
+      },
+    })
+  }
+
+  const subjects: DemoSubject[] = []
+  for (const plan of DEMO_SUBJECTS) {
+    let subject = await prisma.subject.findFirst({
+      where: { institutionId: institution.id, code: plan.code },
+      orderBy: { createdAt: 'asc' },
+    })
+    if (!subject) {
+      subject = await prisma.subject.create({
+        data: {
+          name: plan.name,
+          code: plan.code,
+          institutionId: institution.id,
+          departmentId: department.id,
+          semesterId: semester.id,
+          credits: plan.credits,
+          description: plan.description,
+          syllabus: plan.syllabus,
+        },
+      })
+    }
+    subjects.push({
+      id: subject.id,
+      code: subject.code,
+      name: subject.name,
+      semesterId: subject.semesterId,
+    })
+  }
+
+  const demoLecturers = []
+  for (const plan of DEMO_LECTURERS) {
+    demoLecturers.push(await ensureDemoUser(prisma, plan, 'LECTURER'))
+  }
+
+  const demoStudents = []
+  for (const plan of DEMO_STUDENTS) {
+    demoStudents.push(await ensureDemoUser(prisma, plan, 'STUDENT'))
+  }
+
+  const realLecturers = await prisma.user.findMany({
+    where: {
+      role: 'LECTURER',
+      email: { notIn: DEMO_LECTURERS.map((lecturer) => lecturer.email) },
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 2,
   })
 
+  const lecturerIds = [...realLecturers.map((user) => user.id), ...demoLecturers.map((user) => user.id)]
+
   const lecturerBySubject = new Map<string, string>()
-  for (const assignment of assignments) {
-    if (!lecturerBySubject.has(assignment.subjectId)) {
-      lecturerBySubject.set(assignment.subjectId, assignment.userId)
+  for (const subject of subjects) {
+    for (const [index, lecturerId] of lecturerIds.entries()) {
+      await prisma.lecturerAssignment.upsert({
+        where: { userId_subjectId: { userId: lecturerId, subjectId: subject.id } },
+        update: { isPrimary: index === 0 },
+        create: {
+          userId: lecturerId,
+          subjectId: subject.id,
+          isPrimary: index === 0,
+        },
+      })
     }
+    if (lecturerIds[0]) lecturerBySubject.set(subject.id, lecturerIds[0])
   }
 
-  let fallbackUserId = assignments[0]?.userId
-  if (!fallbackUserId) {
-    fallbackUserId = (
-      await prisma.user.findFirst({
-        where: { role: 'LECTURER' },
-        orderBy: { createdAt: 'asc' },
-      })
-    )?.id
-  }
-  if (!fallbackUserId) {
-    fallbackUserId = (
-      await prisma.user.findFirst({
-        where: { role: 'ADMIN' },
-        orderBy: { createdAt: 'asc' },
-      })
-    )?.id
-  }
-  if (!fallbackUserId) {
-    fallbackUserId = (await prisma.user.findFirst({ orderBy: { createdAt: 'asc' } }))?.id
-  }
-  if (!fallbackUserId) {
-    throw new Error('Demo academics: no user available to mark attendance or author assessments.')
-  }
-  const defaultUserId = fallbackUserId
+  const realStudents = await prisma.user.findMany({
+    where: {
+      role: 'STUDENT',
+      email: { notIn: DEMO_STUDENTS.map((student) => student.email) },
+    },
+    orderBy: { createdAt: 'asc' },
+    take: Math.max(0, 10 - demoStudents.length),
+  })
 
-  // Make sure every demo student is enrolled in every demo subject so all
-  // three sections have data for every demo account.
+  const admins = await prisma.user.findMany({
+    where: { role: 'ADMIN' },
+    orderBy: { createdAt: 'asc' },
+  })
+
+  const students: DemoStudent[] = [
+    ...demoStudents.map((user) => ({ id: user.id, email: user.email })),
+    ...realStudents.map((user) => ({ id: user.id, email: user.email })),
+  ]
+
   for (const subject of subjects) {
     for (const student of students) {
       await prisma.subjectEnrollment.upsert({
@@ -405,6 +568,54 @@ export async function seedDemoAcademics(prisma: PrismaClient): Promise<void> {
       })
     }
   }
+
+  const memberUsers = [
+    ...demoLecturers.map((user) => ({ user, role: 'LECTURER' as const })),
+    ...demoStudents.map((user) => ({ user, role: 'STUDENT' as const })),
+    ...realLecturers.map((user) => ({ user, role: 'LECTURER' as const })),
+    ...realStudents.map((user) => ({ user, role: 'STUDENT' as const })),
+    ...admins.map((user) => ({ user, role: 'ADMIN' as const })),
+  ]
+  for (const { user, role } of memberUsers) {
+    await prisma.collegeMembership.upsert({
+      where: { userId_institutionId: { userId: user.id, institutionId: institution.id } },
+      update: { status: 'ACTIVE' },
+      create: {
+        userId: user.id,
+        institutionId: institution.id,
+        departmentId: department.id,
+        courseId: course.id,
+        semesterId: semester.id,
+        academicYearId: academicYear.id,
+        role,
+        status: 'ACTIVE',
+        verifiedAt: new Date(),
+      },
+    })
+  }
+
+  let defaultUserId = lecturerIds[0]
+  if (!defaultUserId) {
+    defaultUserId = (
+      await prisma.user.findFirst({
+        where: { role: 'ADMIN' },
+        orderBy: { createdAt: 'asc' },
+      })
+    )?.id
+  }
+  if (!defaultUserId) {
+    defaultUserId = (await prisma.user.findFirst({ orderBy: { createdAt: 'asc' } }))?.id
+  }
+  if (!defaultUserId) {
+    throw new Error('Demo academics: no user available to mark attendance or author assessments.')
+  }
+
+  return { subjects, students, lecturerBySubject, defaultUserId }
+}
+
+export async function seedDemoAcademics(prisma: PrismaClient): Promise<void> {
+  const { subjects, students, lecturerBySubject, defaultUserId } =
+    await ensureDemoFoundation(prisma)
 
   let sessionCount = 0
   let recordCount = 0
