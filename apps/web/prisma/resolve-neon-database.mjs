@@ -43,13 +43,44 @@ async function neonApi(path, apiKey) {
     },
   })
   if (!response.ok) {
-    throw new Error(`${path} returned ${response.status}`)
+    const text = await response.text()
+    let message = text
+    let projectId
+    try {
+      const body = JSON.parse(text)
+      message = body.message ?? text
+      // A project-scoped API key cannot list projects. Neon's 404 names the
+      // project it is scoped to as subject_project_id:"<id>".
+      const match = /subject_project_id:"([^"]+)"/.exec(message)
+      if (match) projectId = match[1]
+    } catch {
+      // Keep the raw text as the message.
+    }
+    const error = new Error(`${path} returned ${response.status}: ${message}`)
+    error.status = response.status
+    error.projectId = projectId
+    throw error
   }
   return response.json()
 }
 
+async function listProjects(apiKey) {
+  try {
+    const { projects } = await neonApi('/projects', apiKey)
+    return projects ?? []
+  } catch (error) {
+    if (error.projectId) {
+      console.log(
+        `NEON_API_KEY is scoped to project ${error.projectId}; using it directly.`
+      )
+      return [{ id: error.projectId, name: error.projectId }]
+    }
+    throw error
+  }
+}
+
 async function buildCandidates(apiKey) {
-  const { projects } = await neonApi('/projects', apiKey)
+  const projects = await listProjects(apiKey)
   const candidates = []
 
   for (const project of projects ?? []) {
